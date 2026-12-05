@@ -53,12 +53,15 @@ If you share it publicly, anyone with the link can see the kids' names and the p
 | Restore a backup | `docker compose cp ./state-backup.json guess-the-gift:/app/data/state.json && docker compose restart guess-the-gift` |
 | Forgot the grown-up PIN | Add `RESET_ADMIN_PIN=1` to `.env`, run `docker compose up -d`, open the game and pick a new PIN under ⚙ Grown-ups, then remove that line and run `docker compose up -d` again. Kids and guesses are kept. |
 
+The version number is in the `VERSION` file and shows when you hover over or tap the **?** button. Bump it when you change things.
+
 Daily guesses reset at midnight in the `TZ` you set. From December 25 every kid's gift is revealed.
 
 Resets are in the grown-up screen: reset one kid, clear everyone's guesses, or start over from scratch.
 
 ## Files
 
+- `VERSION`: the version shown under the ? button
 - `server.js`: the whole backend (Node 20, no dependencies)
 - `public/index.html`: the game
 - `docker-compose.yml`, `Dockerfile`, `.env.example`

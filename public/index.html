@@ -34,6 +34,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:relative;max-width:760px;margin:0 auto}
 .bar h1{font-size:clamp(32px,7vw,48px);flex:1}
 .gear{background:rgba(255,255,255,.12);color:#fff;padding:0 14px}
+.ver{position:relative}
+.qbtn{width:44px;padding:0;border-radius:50%;font-size:20px}
+.verpop{display:none;position:absolute;right:0;top:calc(100% + 8px);z-index:4;width:max-content;max-width:min(260px,80vw);background:#fff;color:#14231d;border-radius:12px;padding:10px 14px;box-shadow:0 8px 24px rgba(0,0,0,.3);font-size:15px;line-height:1.4}
+.verpop b{display:block;font-size:16px}
+.verpop a{color:var(--berry);font-weight:800}
+.ver:hover .verpop,.ver.open .verpop{display:block}
 .count{position:relative;max-width:760px;margin:4px auto 0;color:#cfe3d8;font-weight:700}
 .count b{color:var(--gold)}
 .kids{display:flex;gap:8px;flex-wrap:wrap;position:relative;max-width:760px;margin:14px auto 0}
@@ -56,7 +62,7 @@ form.guess button:disabled{opacity:.5;cursor:default}
 </style>
 <header class="top">
   <div class="snow" id="snow" aria-hidden="true"></div>
-  <div class="bar"><h1>Guess the Gift</h1><button class="gear" id="gearBtn" aria-label="Grown-up setup">⚙ Grown-ups</button></div>
+  <div class="bar"><h1>Guess the Gift</h1><div class="ver" id="ver"><button class="gear qbtn" id="verBtn" type="button" aria-label="About this version" aria-expanded="false" aria-controls="verPop">?</button><div class="verpop" id="verPop" role="tooltip"><b>Guess the Gift</b><span id="verTxt">Version …</span><br><a href="https://github.com/jrl1644/guessthegift" target="_blank" rel="noopener">View on GitHub</a></div></div><button class="gear" id="gearBtn" aria-label="Grown-up setup">⚙ Grown-ups</button></div>
   <div class="count" id="count"></div>
   <div class="who hide" id="who"><h2>Who's playing?</h2><p>Tap your name and type your secret PIN.</p></div>
   <div class="kids" id="kids" role="group" aria-label="Who is guessing?"></div>
@@ -270,7 +276,7 @@ function progress(){
 }
 
 async function refresh(){
-  try{pub=await call('GET','/api/public');if(!busy&&$('ov').classList.contains('hide'))render()}
+  try{pub=await call('GET','/api/public');$('verTxt').textContent='Version '+(pub.version||'unknown');if(!busy&&$('ov').classList.contains('hide'))render()}
   catch(e){$('msg').textContent=e.error||'Could not load the game.'}
 }
 
@@ -367,6 +373,8 @@ function confirmP(title,text,yes,fn){
   $('cY').onclick=async()=>{$('cY').disabled=true;try{await fn()}catch(e){$('pe').textContent=e.error||'Something went wrong. Try again.';$('cY').disabled=false}};
 }
 
+$('verBtn').addEventListener('click',e=>{e.stopPropagation();const o=$('ver').classList.toggle('open');$('verBtn').setAttribute('aria-expanded',o)});
+document.addEventListener('click',e=>{if(!$('ver').contains(e.target)){$('ver').classList.remove('open');$('verBtn').setAttribute('aria-expanded','false')}});
 render();refresh();
 setInterval(()=>{if(!me&&!document.hidden)refresh()},30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!me)refresh()});

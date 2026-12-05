@@ -16,6 +16,8 @@ const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
 const OLLAMA_URL = (process.env.OLLAMA_URL || 'http://ollama:11434').replace(/\/$/, '');
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'llama3.1:8b';
 const MAXR = 5000;
+let VERSION = 'dev';
+try { VERSION = fs.readFileSync(path.join(__dirname, 'VERSION'), 'utf8').trim() || VERSION; } catch (e) { /* no VERSION file */ }
 
 /* ---------- storage ---------- */
 const blank = () => ({ v: 2, adminPin: '', perDay: 5, kids: [], cache: {} });
@@ -126,7 +128,7 @@ async function api(req, res, url) {
   const p = url.pathname, m = req.method;
 
   if (p === '/api/public' && m === 'GET')
-    return send(res, 200, { setup: !!state.adminPin, perDay: state.perDay, today: today(), kids: state.kids.map(publicKid) });
+    return send(res, 200, { version: VERSION, setup: !!state.adminPin, perDay: state.perDay, today: today(), kids: state.kids.map(publicKid) });
 
   let mm;
   if ((mm = p.match(/^\/api\/kid\/([\w-]+)\/(login|guess)$/)) && m === 'POST') {
@@ -232,4 +234,4 @@ http.createServer(async (req, res) => {
   } catch (e) {
     console.error(e); if (!res.headersSent) send(res, 400, { error: 'Bad request' });
   }
-}).listen(PORT, () => console.log(`Guess the Gift on :${PORT} (scorer: ${SCORER}${SCORER === 'anthropic' ? ' ' + ANTHROPIC_MODEL : SCORER === 'ollama' ? ' ' + OLLAMA_MODEL + ' @ ' + OLLAMA_URL : ''}, day ${today()})`));
+}).listen(PORT, () => console.log(`Guess the Gift v${VERSION} on :${PORT} (scorer: ${SCORER}${SCORER === 'anthropic' ? ' ' + ANTHROPIC_MODEL : SCORER === 'ollama' ? ' ' + OLLAMA_MODEL + ' @ ' + OLLAMA_URL : ''}, day ${today()})`));
