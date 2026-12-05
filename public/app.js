@@ -287,6 +287,27 @@ $('kids').addEventListener('click', e => {
   $('kX').onclick = () => closeDialog();
 });
 
+// Animated reaction: icy for cold guesses, on fire for close ones
+const temperature = r => (r === 1 ? 'win' : r <= 50 ? 'hot' : r <= 300 ? 'warm' : r <= 1500 ? 'chilly' : 'cold');
+function particles(temp) {
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const make = (n, cls, f) => Array.from({ length: n }, (_, i) => { const v = f(i, n); return `<span class="fxp ${cls}" style="--x:${v.x}%;--s:${v.s}px;--t:${v.t}s;--d:${v.d}s;--dx:${v.dx}px;--dy:${v.dy}px">${v.ch || ''}</span>`; }).join('');
+  if (temp === 'cold' || temp === 'chilly') {
+    const flakes = ['✻', '✼', '❅', '✱'];
+    return make(temp === 'cold' ? 12 : 5, 'flake', (i, n) => ({ x: 5 + (90 * i) / n + rnd(-4, 4), s: rnd(11, 20), t: rnd(1.4, 2.2), d: rnd(0, 0.5), dx: rnd(-50, 50), dy: rnd(40, 90), ch: flakes[i % flakes.length] }));
+  }
+  if (temp === 'hot') {
+    return make(5, 'flame', (i, n) => ({ x: 10 + (80 * i) / (n - 1), s: rnd(14, 22), t: 0, d: rnd(0, 0.2), dx: 0, dy: 0 }))
+      + make(14, 'ember', () => ({ x: rnd(5, 95), s: rnd(4, 8), t: rnd(1, 1.8), d: rnd(0, 1), dx: rnd(-25, 25), dy: rnd(-90, -50) }));
+  }
+  if (temp === 'warm') return make(6, 'ember', () => ({ x: rnd(10, 90), s: rnd(3, 6), t: rnd(1.2, 1.8), d: rnd(0, 0.8), dx: rnd(-15, 15), dy: rnd(-55, -35) }));
+  return make(18, 'spark', () => ({ x: rnd(10, 90), s: rnd(5, 9), t: rnd(0.9, 1.5), d: rnd(0, 0.4), dx: rnd(-90, 90), dy: rnd(-110, -30) }));
+}
+function showReaction(r, text) {
+  const t = temperature(r);
+  $('msg').innerHTML = `<span class="fx fx-${t}"><span class="fx-text">${esc(text)}</span>${particles(t)}</span>`;
+}
+
 const reaction = n => (n === 1 ? '🎉 YOU FOUND IT! 🎉' : n <= 50 ? `Ooh, so close! #${n}` : n <= 300 ? `Getting warm… #${n}` : n <= 1500 ? `A little chilly. #${n}` : `Brrr, cold! #${n}`);
 
 $('form').addEventListener('submit', async e => {
@@ -299,7 +320,7 @@ $('form').addEventListener('submit', async e => {
     me = kid; $('gIn').value = '';
     if (x.dup) { lastWord = x.w; $('msg').textContent = `You already tried "${x.w}". It was #${x.r}.`; }
     else if (x.invalid) $('msg').textContent = "Hmm, I don't know that word. Try another (it didn't count).";
-    else { lastWord = x.w; $('msg').textContent = reaction(x.r); }
+    else { lastWord = x.w; showReaction(x.r, reaction(x.r)); }
   } catch (err) {
     if (err.kid) me = err.kid;
     if (err.status === 401) { me = null; myPin = ''; }
