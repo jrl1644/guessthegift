@@ -1,6 +1,7 @@
 // Guess the Gift: a tiny self-hosted server.
 // No dependencies: Node 20+ built-ins only.
-// Secrets (gifts, PINs) stay in DATA_DIR/state.json and are only sent to the grown-up screen.
+// Each family signs in with a name and password. Gifts and PINs stay in DATA_DIR/state.json
+// and are only sent to that family's grown-up screen.
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -27,10 +28,44 @@ let VERSION = 'dev';
 try { VERSION = fs.readFileSync(path.join(__dirname, 'VERSION'), 'utf8').trim() || VERSION; } catch (e) { /* no VERSION file */ }
 
 /* ---------- storage ---------- */
-const blank = () => ({ v: 2, adminPin: '', perDay: 5, kids: [], cache: {} });
-let state = blank();
-try { state = Object.assign(blank(), JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch (e) { /* first run */ }
-if (process.env.RESET_ADMIN_PIN === '1') { state.adminPin = ''; console.log('Grown-up PIN cleared: set a new one in the app, then remove RESET_ADMIN_PIN from .env'); }
+// state.json holds every family. A family's kids, gifts and PINs are only ever sent to that family.
+const rid = (p, n = 6) => p + crypto.randomBytes(n).toString('hex');
+const blank = () => ({ v: 3, families: {}, sessions: {}, cache: {} });
+const newFamily = (name, display) => ({ id: rid('f'), name, display, pass: '', adminPin: '', perDay: 5, kids: [], created: new Date().toISOString() });
+
+function hashPass(p) { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + crypto.scryptSync(String(p), salt, 32).toString('hex'); }
+function checkPass(p, stored) {
+  const [salt, h] = String(stored || '').split(':'); if (!salt || !h) return false;
+  const a = crypto.scryptSync(String(p), salt, 32), b = Buffer.from(h, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+let state = blank(), migrated = false;
+try {
+  const raw = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+  if (raw.v >= 3) state = Object.assign(blank(), raw);
+  else { // one-family data from v1.x: move it into a family so nothing is lost
+    state.cache = raw.cache || {};
+    if ((raw.kids && raw.kids.length) || raw.adminPin) {
+      const name = (env.LEGACY_FAMILY || 'home').toLowerCase();
+      const f = newFamily(name, env.LEGACY_FAMILY || 'Home');
+      Object.assign(f, { adminPin: raw.adminPin || '', perDay: raw.perDay || 5, kids: raw.kids || [] });
+      const pw = env.LEGACY_PASSWORD || raw.adminPin || 'changeme';
+      f.pass = hashPass(pw);
+      state.families[f.id] = f;
+      console.log(`Moved your existing game into the family "${name}". Sign in with that name and ${env.LEGACY_PASSWORD ? 'LEGACY_PASSWORD' : raw.adminPin ? 'your old grown-up PIN' : 'the password "changeme"'} as the password, then change it under Grown-ups.`);
+    }
+    migrated = true;
+  }
+} catch (e) { /* first run */ }
+
+const famByName = n => Object.values(state.families).find(f => f.name === String(n || '').trim().toLowerCase());
+// Recovery switches, read once at startup:
+//   RESET_ADMIN_PIN=<family name>          clears that family's grown-up PIN
+//   RESET_PASSWORD=<family name>:<new pw>  sets that family's password
+if (env.RESET_ADMIN_PIN) { const f = famByName(env.RESET_ADMIN_PIN); if (f) { f.adminPin = ''; migrated = true; console.log(`Grown-up PIN cleared for "${f.name}". Set a new one in the app, then remove RESET_ADMIN_PIN from .env`); } else console.log('RESET_ADMIN_PIN: no family named ' + env.RESET_ADMIN_PIN); }
+if (env.RESET_PASSWORD) { const i = env.RESET_PASSWORD.indexOf(':'), f = famByName(env.RESET_PASSWORD.slice(0, i)); if (f && i > 0) { f.pass = hashPass(env.RESET_PASSWORD.slice(i + 1)); migrated = true; console.log(`Password reset for "${f.name}". Remove RESET_PASSWORD from .env now.`); } else console.log('RESET_PASSWORD: use <family name>:<new password>'); }
+
 let saving = Promise.resolve();
 function save() {
   const data = JSON.stringify(state, null, 1);
@@ -42,6 +77,7 @@ function save() {
   }).catch(e => console.error('save failed', e));
   return saving;
 }
+if (migrated) save();
 
 /* ---------- helpers ---------- */
 const today = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD in the container's TZ
@@ -52,19 +88,46 @@ const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(Strin
 const used = k => k.g.filter(x => x.d === today()).length;
 
 function publicKid(k) { return { id: k.id, name: k.name, won: !!k.won, g: k.g.map(x => ({ r: x.r, d: x.d })) }; }
-function kidView(k) {
-  return { id: k.id, name: k.name, won: !!k.won, g: k.g, usedToday: used(k), perDay: state.perDay,
+function kidView(f, k) {
+  return { id: k.id, name: k.name, won: !!k.won, g: k.g, usedToday: used(k), perDay: f.perDay,
     gift: (k.won || isChristmasOrLater()) ? k.gift : null };
 }
 
-/* brute-force guard: 5 wrong PINs per IP+target -> 60 s pause */
+/* brute-force guard: 5 wrong tries per IP+target -> 60 s pause */
 const fails = new Map();
 function locked(key) { const f = fails.get(key); return f && f.n >= 5 && Date.now() - f.t < 60000; }
 function fail(key) { const f = fails.get(key) || { n: 0, t: 0 }; if (Date.now() - f.t > 60000) f.n = 0; f.n++; f.t = Date.now(); fails.set(key, f); }
 
-const tokens = new Map(); // grown-up sessions
-function newToken() { const t = crypto.randomBytes(24).toString('hex'); tokens.set(t, Date.now() + 12 * 3600e3); return t; }
-function isAdmin(req) { const t = req.headers['x-admin-token']; const e = t && tokens.get(t); if (!e || e < Date.now()) { if (t) tokens.delete(t); return false; } return true; }
+/* family sign-in: a random token in an HttpOnly cookie; only its hash is stored */
+const SESSION_DAYS = 60;
+const sha = t => crypto.createHash('sha256').update(String(t)).digest('hex');
+function cookies(req) { const o = {}; String(req.headers.cookie || '').split(';').forEach(c => { const i = c.indexOf('='); if (i > 0) o[c.slice(0, i).trim()] = decodeURIComponent(c.slice(i + 1).trim()); }); return o; }
+function isHttps(req) { return req.socket.encrypted || (env.TRUST_PROXY === '1' && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https'); }
+function setSession(req, res, fid) {
+  const t = crypto.randomBytes(32).toString('hex');
+  state.sessions[sha(t)] = { fid, exp: Date.now() + SESSION_DAYS * 864e5 };
+  for (const [h, s] of Object.entries(state.sessions)) if (s.exp < Date.now()) delete state.sessions[h];
+  res.setHeader('set-cookie', `gtg=${t}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}`);
+}
+function clearSession(req, res) {
+  const t = cookies(req).gtg; if (t) delete state.sessions[sha(t)];
+  res.setHeader('set-cookie', `gtg=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isHttps(req) ? '; Secure' : ''}`);
+}
+function familyOf(req) {
+  const t = cookies(req).gtg; if (!t) return null;
+  const s = state.sessions[sha(t)];
+  if (!s || s.exp < Date.now()) return null;
+  return state.families[s.fid] || null;
+}
+
+const tokens = new Map(); // grown-up unlocks: token -> { fid, exp }
+function newToken(fid) { const t = crypto.randomBytes(24).toString('hex'); tokens.set(t, { fid, exp: Date.now() + 12 * 3600e3 }); return t; }
+function isAdmin(req, f) { const t = req.headers['x-admin-token'], e = t && tokens.get(t); if (!e || e.exp < Date.now() || e.fid !== f.id) { if (e && e.exp < Date.now()) tokens.delete(t); return false; } return true; }
+function dropTokens(fid) { for (const [t, e] of tokens) if (e.fid === fid) tokens.delete(t); }
+
+/* who may create a family */
+const SIGNUP_CODE = env.SIGNUP_CODE || '';
+const signupMode = () => SIGNUP_CODE ? 'code' : env.ALLOW_OPEN_SIGNUP === '1' ? 'open' : 'off';
 
 /* ---------- scoring ---------- */
 function scorePrompt(gift, word) {
@@ -162,35 +225,68 @@ const ip = req => (process.env.TRUST_PROXY === '1' && (req.headers['cf-connectin
 
 async function api(req, res, url) {
   const p = url.pathname, m = req.method;
+  // JSON-only writes: a page on another site can't send these without the browser blocking it
+  if (m !== 'GET' && !/^application\/json/.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'Send JSON.' });
 
-  if (p === '/api/public' && m === 'GET')
-    return send(res, 200, { version: VERSION, setup: !!state.adminPin, perDay: state.perDay, today: today(), kids: state.kids.map(publicKid) });
+  /* ----- family accounts ----- */
+  if (p === '/api/family/signup' && m === 'POST') {
+    const b = await body(req), mode = signupMode(), lk = ip(req) + '|signup';
+    if (mode === 'off') return send(res, 403, { error: 'New families can only join with an invite code. Ask whoever runs this site to set one up.' });
+    if (locked(lk)) return send(res, 429, { error: 'Too many tries. Wait a minute and try again.' });
+    if (mode === 'code' && !same(clean(b.code, 64), SIGNUP_CODE)) { fail(lk); return send(res, 403, { error: "That invite code isn't right." }); }
+    const display = clean(b.name, 30), name = display.toLowerCase(), password = String(b.password || ''), pin = clean(b.adminPin, 8);
+    if (!/^[\p{L}\p{N}][\p{L}\p{N} '._-]{1,29}$/u.test(display)) return send(res, 400, { error: 'Family name: 2 to 30 letters or numbers.' });
+    if (famByName(name)) return send(res, 409, { error: 'That family name is taken. Try another, like adding your town.' });
+    if (password.length < 6 || password.length > 200) return send(res, 400, { error: 'Password: at least 6 characters.' });
+    if (!/^\d{3,8}$/.test(pin)) return send(res, 400, { error: 'Grown-up PIN: 3 to 8 digits.' });
+    if (Object.keys(state.families).length >= (+env.MAX_FAMILIES || 200)) return send(res, 403, { error: 'This site is full.' });
+    const f = newFamily(name, display); f.pass = hashPass(password); f.adminPin = pin;
+    state.families[f.id] = f; setSession(req, res, f.id); await save();
+    return send(res, 200, { ok: true, token: newToken(f.id) });
+  }
+  if (p === '/api/family/login' && m === 'POST') {
+    const b = await body(req), name = clean(b.name, 30).toLowerCase(), lk = ip(req) + '|fam|' + name;
+    if (locked(lk)) return send(res, 429, { error: 'Too many wrong tries. Wait a minute and try again.' });
+    const f = famByName(name);
+    if (!f || !checkPass(String(b.password || ''), f.pass)) { fail(lk); return send(res, 401, { error: "That family name or password isn't right." }); }
+    fails.delete(lk); setSession(req, res, f.id); await save();
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/family/logout' && m === 'POST') { clearSession(req, res); await save(); return send(res, 200, { ok: true }); }
+
+  /* ----- everything below belongs to the signed-in family ----- */
+  const fam = familyOf(req);
+  if (p === '/api/public' && m === 'GET') {
+    if (!fam) return send(res, 401, { needLogin: true, signup: signupMode(), version: VERSION, today: today() });
+    return send(res, 200, { version: VERSION, family: fam.display, setup: !!fam.adminPin, perDay: fam.perDay, today: today(), kids: fam.kids.map(publicKid) });
+  }
+  if (!fam) return send(res, 401, { needLogin: true, error: 'Please sign in to your family again.' });
 
   let mm;
   if ((mm = p.match(/^\/api\/kid\/([\w-]+)\/(login|guess)$/)) && m === 'POST') {
-    const k = state.kids.find(x => x.id === mm[1]); if (!k) return send(res, 404, { error: 'No such player.' });
+    const k = fam.kids.find(x => x.id === mm[1]); if (!k) return send(res, 404, { error: 'No such player.' });
     const b = await body(req), lk = ip(req) + '|' + k.id;
     if (locked(lk)) return send(res, 429, { error: 'Too many wrong PINs. Wait a minute and try again.' });
     if (k.pin && !same(clean(b.pin, 8), k.pin)) { fail(lk); return send(res, 401, { error: "Oops, that's not your PIN. Try again!" }); }
     fails.delete(lk);
-    if (mm[2] === 'login') return send(res, 200, { kid: kidView(k) });
+    if (mm[2] === 'login') return send(res, 200, { kid: kidView(fam, k) });
 
     const w = norm(b.word);
     if (!w) return send(res, 400, { error: 'Type a word first.' });
-    if (k.won || isChristmasOrLater()) return send(res, 409, { error: 'This game is finished!', kid: kidView(k) });
+    if (k.won || isChristmasOrLater()) return send(res, 409, { error: 'This game is finished!', kid: kidView(fam, k) });
     const prev = k.g.find(x => x.w === w);
-    if (prev) return send(res, 200, { result: { dup: true, w, r: prev.r }, kid: kidView(k) });
-    if (used(k) >= state.perDay) return send(res, 429, { error: 'All out of guesses today. Come back tomorrow!', kid: kidView(k) });
+    if (prev) return send(res, 200, { result: { dup: true, w, r: prev.r }, kid: kidView(fam, k) });
+    if (used(k) >= fam.perDay) return send(res, 429, { error: 'All out of guesses today. Come back tomorrow!', kid: kidView(fam, k) });
     if (busy.has(k.id)) return send(res, 429, { error: 'Still checking your last guess…' });
     busy.add(k.id);
     try {
       const s = await score(k.gift, w);
-      if (!s.valid) return send(res, 200, { result: { invalid: true, w }, kid: kidView(k) });
-      if (!state.kids.includes(k)) return send(res, 409, { error: 'The game was changed. Reload the page.' });
+      if (!s.valid) return send(res, 200, { result: { invalid: true, w }, kid: kidView(fam, k) });
+      if (!state.families[fam.id] || !fam.kids.includes(k)) return send(res, 409, { error: 'The game was changed. Reload the page.' });
       k.g.push({ w, r: s.rank, d: today() });
       if (s.rank === 1) k.won = true;
       await save();
-      return send(res, 200, { result: { w, r: s.rank }, kid: kidView(k) });
+      return send(res, 200, { result: { w, r: s.rank }, kid: kidView(fam, k) });
     } catch (e) {
       console.error('scoring failed:', e.message);
       return send(res, 502, { error: "The scorer isn't answering. Try again in a minute (it didn't count)." });
@@ -198,23 +294,23 @@ async function api(req, res, url) {
   }
 
   if (p === '/api/admin/init' && m === 'POST') {
-    if (state.adminPin) return send(res, 409, { error: 'Already set up. Use your PIN.' });
+    if (fam.adminPin) return send(res, 409, { error: 'Already set up. Use your PIN.' });
     const pin = clean((await body(req)).pin, 8);
-    if (pin.length < 3) return send(res, 400, { error: 'Use at least 3 digits.' });
-    state.adminPin = pin; await save();
-    return send(res, 200, { token: newToken() });
+    if (!/^\d{3,8}$/.test(pin)) return send(res, 400, { error: 'Use 3 to 8 digits.' });
+    fam.adminPin = pin; await save();
+    return send(res, 200, { token: newToken(fam.id) });
   }
   if (p === '/api/admin/login' && m === 'POST') {
-    const lk = ip(req) + '|admin';
+    const lk = ip(req) + '|admin|' + fam.id;
     if (locked(lk)) return send(res, 429, { error: 'Too many wrong PINs. Wait a minute and try again.' });
-    if (!state.adminPin || !same(clean((await body(req)).pin, 8), state.adminPin)) { fail(lk); return send(res, 401, { error: 'That PIN is not right.' }); }
+    if (!fam.adminPin || !same(clean((await body(req)).pin, 8), fam.adminPin)) { fail(lk); return send(res, 401, { error: 'That PIN is not right.' }); }
     fails.delete(lk);
-    return send(res, 200, { token: newToken() });
+    return send(res, 200, { token: newToken(fam.id) });
   }
 
   if (p.startsWith('/api/admin/')) {
-    if (!isAdmin(req)) return send(res, 401, { error: 'Please unlock again.' });
-    const adminView = () => ({ perDay: state.perDay, kids: state.kids.map(k => ({ id: k.id, name: k.name, gift: k.gift, pin: k.pin, count: k.g.length, won: !!k.won })) });
+    if (!isAdmin(req, fam)) return send(res, 401, { error: 'Please unlock again.' });
+    const adminView = () => ({ family: fam.display, familyLogin: fam.name, perDay: fam.perDay, kids: fam.kids.map(k => ({ id: k.id, name: k.name, gift: k.gift, pin: k.pin, count: k.g.length, won: !!k.won })) });
 
     if (p === '/api/admin/state' && m === 'GET') return send(res, 200, adminView());
 
@@ -228,27 +324,45 @@ async function api(req, res, url) {
         const name = clean(x.name, 20), gift = clean(x.gift, 40), pin = clean(x.pin, 8);
         if (!name || !gift) return send(res, 400, { error: 'Every kid needs a name and a secret gift.' });
         if (!/^\d{3,8}$/.test(pin)) return send(res, 400, { error: `${name} needs a PIN of 3 to 8 digits.` });
-        const old = state.kids.find(k => k.id === x.id);
+        const old = fam.kids.find(k => k.id === x.id);
         if (old) { if (old.gift.toLowerCase() !== gift.toLowerCase()) { old.g = []; old.won = false; } Object.assign(old, { name, gift, pin }); next.push(old); }
-        else next.push({ id: 'k' + crypto.randomBytes(5).toString('hex'), name, gift, pin, g: [], won: false });
+        else next.push({ id: rid('k', 5), name, gift, pin, g: [], won: false });
       }
-      state.perDay = per; state.kids = next; await save();
+      fam.perDay = per; fam.kids = next; await save();
       return send(res, 200, adminView());
     }
     if (p === '/api/admin/pin' && m === 'POST') {
       const pin = clean((await body(req)).pin, 8);
-      if (pin.length < 3) return send(res, 400, { error: 'Use at least 3 digits.' });
-      state.adminPin = pin; await save(); return send(res, 200, { ok: true });
+      if (!/^\d{3,8}$/.test(pin)) return send(res, 400, { error: 'Use 3 to 8 digits.' });
+      fam.adminPin = pin; await save(); return send(res, 200, { ok: true });
+    }
+    if (p === '/api/admin/password' && m === 'POST') {
+      const b = await body(req), lk = ip(req) + '|pw|' + fam.id;
+      if (locked(lk)) return send(res, 429, { error: 'Too many wrong tries. Wait a minute and try again.' });
+      if (!checkPass(String(b.current || ''), fam.pass)) { fail(lk); return send(res, 401, { error: "Your current family password isn't right." }); }
+      const pw = String(b.password || '');
+      if (pw.length < 6 || pw.length > 200) return send(res, 400, { error: 'New password: at least 6 characters.' });
+      fam.pass = hashPass(pw);
+      for (const [h, s] of Object.entries(state.sessions)) if (s.fid === fam.id) delete state.sessions[h]; // sign out other devices
+      setSession(req, res, fam.id); await save();
+      return send(res, 200, { ok: true });
     }
     if (p === '/api/admin/reset' && m === 'POST') {
       const b = await body(req);
-      const list = b.id ? state.kids.filter(k => k.id === b.id) : state.kids;
+      const list = b.id ? fam.kids.filter(k => k.id === b.id) : fam.kids;
       if (b.id && !list.length) return send(res, 404, { error: 'No such player.' });
       list.forEach(k => { k.g = []; k.won = false; });
       await save(); return send(res, 200, adminView());
     }
-    if (p === '/api/admin/wipe' && m === 'POST') {
-      state = blank(); tokens.clear(); await save(); return send(res, 200, { ok: true });
+    if (p === '/api/admin/wipe' && m === 'POST') { // start over: kids, gifts and guesses go; the family account stays
+      fam.kids = []; fam.perDay = 5; await save(); return send(res, 200, adminView());
+    }
+    if (p === '/api/admin/delete-family' && m === 'POST') {
+      if (!checkPass(String((await body(req)).password || ''), fam.pass)) return send(res, 401, { error: "That family password isn't right." });
+      delete state.families[fam.id];
+      for (const [h, s] of Object.entries(state.sessions)) if (s.fid === fam.id) delete state.sessions[h];
+      dropTokens(fam.id); clearSession(req, res); await save();
+      return send(res, 200, { ok: true });
     }
   }
   send(res, 404, { error: 'Not found' });
@@ -270,7 +384,7 @@ http.createServer(async (req, res) => {
   } catch (e) {
     console.error(e); if (!res.headersSent) send(res, 400, { error: 'Bad request' });
   }
-}).listen(PORT, () => console.log(`Guess the Gift v${VERSION} on :${PORT} (scorer: ${scorerLabel()}, day ${today()})`));
+}).listen(PORT, () => console.log(`Guess the Gift v${VERSION} on :${PORT} (scorer: ${scorerLabel()}, sign-up: ${signupMode()}, families: ${Object.keys(state.families).length}, day ${today()})`));
 function scorerLabel() {
   return { anthropic: 'anthropic ' + ANTHROPIC_MODEL, openai: 'openai-compatible ' + (OPENAI_MODEL || '(OPENAI_MODEL not set!)') + ' @ ' + OPENAI_BASE_URL,
     gemini: 'gemini ' + (GEMINI_MODEL || '(GEMINI_MODEL not set!)'), ollama: 'ollama ' + OLLAMA_MODEL + ' @ ' + OLLAMA_URL, mock: 'mock (testing)' }[SCORER] || SCORER + ' (unknown!)';

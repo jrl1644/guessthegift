@@ -75,6 +75,7 @@ form.guess button:disabled{opacity:.5;cursor:default}
   <div class="count" id="count"></div>
   <div class="who hide" id="who"><h2>Who's playing?</h2><p>Tap your name and type your secret PIN.</p></div>
   <div class="kids" id="kids" role="group" aria-label="Who is guessing?"></div>
+  <div class="auth hide" id="auth"></div>
   <div class="stage" id="stage">
     <svg class="gift" viewBox="0 0 300 260" aria-hidden="true">
       <defs>
@@ -188,6 +189,16 @@ const lightsRO=new ResizeObserver(hang);lightsRO.observe(top);hang();
 .who{position:relative;max-width:760px;margin:18px auto 6px;text-align:center}
 .who h2{font-size:clamp(30px,6vw,42px);color:var(--gold)}
 .who p{color:#cfe3d8;margin:4px 0 0}
+.auth{position:relative;max-width:420px;margin:18px auto 0;background:#fff;color:#14231d;border-radius:18px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.auth h2{font-size:clamp(28px,6vw,36px);color:var(--pine)}
+.auth p{margin:4px 0 10px;color:#5d6f66}
+.auth label{display:block;font-weight:800;margin:10px 0 4px}
+.auth input{width:100%;min-height:48px;border-radius:12px;border:2px solid #dde6e0;background:#f6f8f6;color:#14231d;padding:0 12px}
+.auth .row2{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center}
+.auth .go{background:var(--berry);color:#fff}
+.auth .lnk{background:none;color:var(--pine);text-decoration:underline;padding:0 6px}
+.auth .err{color:#c0392b;font-weight:800;min-height:1.4em;margin-top:8px}
+.fam{color:var(--gold);font-weight:900}
 .kids.pick{justify-content:center}
 .kids.pick button{min-height:64px;font-size:20px;padding:0 26px;background:#fff;color:var(--pine);border-radius:16px}
 .kids .as{align-self:center;font-weight:800;color:#cfe3d8}
@@ -214,9 +225,10 @@ async function call(method,url,data){
   try{r=await fetch(url,{method,headers:h,body:data?JSON.stringify(data):undefined})}
   catch(e){throw {error:"Can't reach the game server. Check the connection."}}
   const j=await r.json().catch(()=>({}));
-  if(!r.ok)throw Object.assign({status:r.status},j);
+  if(!r.ok){if(j&&j.needLogin&&!url.startsWith('/api/family/')){signedOut(j)}throw Object.assign({status:r.status},j)}
   return j;
 }
+function signedOut(j){pub=Object.assign({needLogin:true,kids:[]},j||{});me=null;myPin='';token='';admin=null;$('ov').classList.add('hide');P.innerHTML='';render()}
 
 /* snow */
 $('snow').innerHTML=Array.from({length:28},(_,i)=>`<i style="left:${(i*37)%100}%;animation-duration:${7+(i*13)%9}s;animation-delay:-${(i*7)%11}s;transform:scale(${.5+(i%4)*.25})"></i>`).join('');
@@ -228,7 +240,18 @@ function pct(r){return Math.max(4,Math.round(100*(1-Math.log(r)/Math.log(MAXR)))
 
 function render(){
   const dl=daysLeft();
-  $('count').innerHTML=dl>0?`<b>${dl}</b> ${dl===1?'sleep':'sleeps'} until Christmas`:dl===0?'<b>Merry Christmas!</b> Time to open presents!':'Christmas is over. See you next year!';
+  $('count').innerHTML=(pub.family?`<span class="fam">${esc(pub.family)}</span> · `:'')+(dl>0?`<b>${dl}</b> ${dl===1?'sleep':'sleeps'} until Christmas`:dl===0?'<b>Merry Christmas!</b> Time to open presents!':'Christmas is over. See you next year!');
+  const out=!!pub.needLogin;
+  $('auth').classList.toggle('hide',!out);$('gearBtn').classList.toggle('hide',out);
+  if(out){
+    me=null;if(pro){pro.disconnect();pro=null}
+    $('who').classList.add('hide');$('kids').innerHTML='';$('stage').classList.add('hide');$('form').classList.add('hide');$('dots').parentElement.classList.add('hide');
+    $('best').textContent='';$('winBox').innerHTML='';$('legendBar').classList.add('hide');
+    $('list').innerHTML='<div class="empty">Every family has its own private game. Sign in above to see yours.</div>';
+    if(!$('auth').dataset.mode)authForm('in');
+    return;
+  }
+  $('auth').dataset.mode='';$('auth').innerHTML='';
   if(!pub.kids.length){
     me=null;
     $('who').classList.add('hide');$('kids').innerHTML='';$('stage').classList.add('hide');$('form').classList.add('hide');$('dots').parentElement.classList.add('hide');
@@ -307,7 +330,38 @@ function progress(){
 
 async function refresh(){
   try{pub=await call('GET','/api/public');$('verTxt').textContent='Version '+(pub.version||'unknown');if(!busy&&$('ov').classList.contains('hide'))render()}
-  catch(e){$('msg').textContent=e.error||'Could not load the game.'}
+  catch(e){if(e.needLogin){$('verTxt').textContent='Version '+(e.version||'unknown');return}$('msg').textContent=e.error||'Could not load the game.'}
+}
+
+/* family sign in / create a family */
+function authForm(mode){
+  const A=$('auth');A.dataset.mode=mode;const su=pub.signup||'off';
+  if(mode==='in'){
+    A.innerHTML=`<form id="af"><h2>Family sign in</h2><p>Sign in once on this device. Then each kid uses their own PIN.</p>
+    <label for="aN">Family name</label><input id="aN" autocomplete="username" maxlength="30" autocapitalize="none">
+    <label for="aP">Family password</label><input id="aP" type="password" autocomplete="current-password" maxlength="200">
+    <div class="err" id="aE"></div>
+    <div class="row2"><button class="go" id="aGo">Sign in</button>${su!=='off'?'<button type="button" class="lnk" id="aSw">Create a new family</button>':''}</div></form>`;
+  }else{
+    A.innerHTML=`<form id="af"><h2>Create a family</h2><p>You'll use the family name and password to sign in. The grown-up PIN keeps the kids out of the setup screen.</p>
+    <label for="aN">Family name</label><input id="aN" autocomplete="username" maxlength="30" placeholder="e.g. The Garcias">
+    <label for="aP">Family password</label><input id="aP" type="password" autocomplete="new-password" maxlength="200" placeholder="At least 6 characters">
+    <label for="aPin">Grown-up PIN</label><input id="aPin" type="password" inputmode="numeric" maxlength="8" placeholder="3 to 8 digits">
+    ${su==='code'?'<label for="aC">Invite code</label><input id="aC" maxlength="64" autocapitalize="none">':''}
+    <div class="err" id="aE"></div>
+    <div class="row2"><button class="go" id="aGo">Create family</button><button type="button" class="lnk" id="aSw">I already have one</button></div></form>`;
+  }
+  const sw=$('aSw');if(sw)sw.onclick=()=>authForm(mode==='in'?'up':'in');
+  $('af').onsubmit=async e=>{
+    e.preventDefault();$('aGo').disabled=true;$('aE').textContent='';
+    try{
+      if(mode==='in')await call('POST','/api/family/login',{name:$('aN').value,password:$('aP').value});
+      else{const r=await call('POST','/api/family/signup',{name:$('aN').value,password:$('aP').value,adminPin:$('aPin').value,code:$('aC')?$('aC').value:''});token=r.token}
+      A.dataset.mode='';await refresh();
+      if(mode==='up'){try{admin=await call('GET','/api/admin/state');setup('Welcome! Add each kid with a secret gift and a PIN.')}catch(e){}}
+    }catch(err){$('aE').textContent=err.error||'Try again.';$('aGo').disabled=false}
+  };
+  try{$('aN').focus()}catch(e){}
 }
 
 /* kid login */
@@ -370,9 +424,12 @@ function setup(msg){
   <label for="per">Guesses per day</label><select id="per">${[1,2,3,4,5,6,8,10,15].map(n=>`<option${n===admin.perDay?' selected':''}>${n}</option>`).join('')}</select>
   <div class="err" id="pe"></div>
   <div class="p-act"><button class="pri" id="pSave">Save</button><button class="sec" id="pX">Close</button><button class="sec" id="lock">Lock</button></div>
+  <div class="danger"><h3>Family account</h3><p>Signed in as <b>${esc(admin.family||'')}</b> (sign-in name: ${esc(admin.familyLogin||'')}).</p>
+  <div class="p-act"><button class="sec" id="fOut">Sign out of this device</button><button class="sec" id="fPw">Change family password</button></div></div>
   <div class="danger"><h3>Grown-up PIN</h3><div class="p-act" style="margin-top:6px"><input id="newPin" type="password" inputmode="numeric" maxlength="8" placeholder="New grown-up PIN" style="flex:1"><button class="sec" id="pinBtn">Change</button></div></div>
   <div class="danger"><h3>Reset the whole game</h3><p>Use a reset button under a kid's name to reset just that kid.</p>
-  <div class="p-act"><button class="warnbtn" id="rAll">Clear everyone's guesses</button><button class="warnbtn" id="rWipe">Start over from scratch</button></div></div>`);
+  <div class="p-act"><button class="warnbtn" id="rAll">Clear everyone's guesses</button><button class="warnbtn" id="rWipe">Start over from scratch</button></div>
+  <div class="p-act"><button class="warnbtn" id="fDel">Delete this family</button></div></div>`);
   if(msg)$('pe').textContent=msg;
   $('pX').onclick=closeP;$('lock').onclick=()=>{token='';admin=null;closeP()};
   $('peek').onclick=()=>P.querySelectorAll('[data-peek]').forEach(x=>x.type=x.type==='password'?'text':'password');
@@ -383,7 +440,14 @@ function setup(msg){
   P.querySelectorAll('[data-reset]').forEach(b=>b.onclick=()=>{keep();const k=admin.kids[+b.dataset.reset];
     confirmP(`Reset ${esc(k.name||'this kid')}'s game?`,`All of ${esc(k.name||'their')}'s guesses will be erased and they get today's guesses back. Their gift and PIN stay the same.`,'Yes, reset',async()=>{const pending=admin.kids;admin=await call('POST','/api/admin/reset',{id:k.id});mergePending(pending);setup(`${k.name||'That kid'}'s game was reset.`)})});
   $('rAll').onclick=()=>{keep();confirmP("Clear everyone's guesses?","Every kid's guesses are erased and everyone starts fresh today. Names, gifts and PINs stay.",'Yes, clear all',async()=>{const pending=admin.kids;admin=await call('POST','/api/admin/reset',{});mergePending(pending);setup("Everyone's guesses were cleared.")})};
-  $('rWipe').onclick=()=>confirmP('Start over from scratch?','This removes every kid, gift, PIN and guess, and the grown-up PIN too. It cannot be undone.','Yes, erase everything',async()=>{await call('POST','/api/admin/wipe');token='';admin=null;me=null;closeP();$('msg').textContent='The game was reset. Tap ⚙ Grown-ups to set it up again.'});
+  $('rWipe').onclick=()=>confirmP('Start over from scratch?','This removes every kid, gift and guess in your family. Your family sign-in and grown-up PIN stay. It cannot be undone.','Yes, erase everything',async()=>{admin=await call('POST','/api/admin/wipe');me=null;setup('Everything was erased. Add your kids again.')});
+  $('fOut').onclick=async()=>{try{await call('POST','/api/family/logout')}catch(e){}$('auth').dataset.mode='';signedOut({signup:pub.signup});refresh()};
+  $('fPw').onclick=()=>{keep();openP(`<h2 id="pTitle">Change family password</h2><p>Other devices will be signed out and need the new password.</p><label for="cpO">Current password</label><input id="cpO" type="password" autocomplete="current-password"><label for="cpN">New password</label><input id="cpN" type="password" autocomplete="new-password" placeholder="At least 6 characters"><div class="err" id="pe"></div><div class="p-act"><button class="pri" id="cpGo">Change password</button><button class="sec" id="cpX">Cancel</button></div>`);
+    $('cpX').onclick=()=>setup();
+    $('cpGo').onclick=async()=>{try{await call('POST','/api/admin/password',{current:$('cpO').value,password:$('cpN').value});setup('Family password changed.')}catch(err){$('pe').textContent=err.error||'Try again.'}}};
+  $('fDel').onclick=()=>{keep();openP(`<h2 id="pTitle">Delete this family?</h2><p>This permanently deletes ${esc(admin.family||'your family')}: every kid, gift, guess and PIN. Type the family password to confirm.</p><label for="dP">Family password</label><input id="dP" type="password" autocomplete="current-password"><div class="err" id="pe"></div><div class="p-act"><button class="bigwarn" id="dGo">Delete forever</button><button class="sec" id="dX">Cancel</button></div>`);
+    $('dX').onclick=()=>setup();
+    $('dGo').onclick=async()=>{$('dGo').disabled=true;try{await call('POST','/api/admin/delete-family',{password:$('dP').value});$('auth').dataset.mode='';signedOut({signup:pub.signup});refresh();$('msg').textContent='Your family was deleted.'}catch(err){$('pe').textContent=err.error||'Try again.';$('dGo').disabled=false}}};
   $('pinBtn').onclick=async()=>{keep();try{await call('POST','/api/admin/pin',{pin:$('newPin').value.trim()});setup('Grown-up PIN changed.')}catch(err){$('pe').textContent=err.error||'Try again.'}};
   $('pSave').onclick=async()=>{keep();await saveAdmin()};
 }

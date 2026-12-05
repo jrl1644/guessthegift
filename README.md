@@ -1,18 +1,27 @@
 # Guess the Gift 🎁
 
-A Contexto-style Christmas game for kids. Each kid has a secret present and a PIN. Every day until Christmas they get a few guesses, and each guess gets a number: **#1 is the gift itself**, and smaller numbers are closer. The present on screen opens a little more as they get warmer, and the welcome screen charts who's getting closest.
+A Contexto-style Christmas game for kids. Any number of families can share one site: each family signs in with its own name and password and only ever sees its own kids and progress. Inside a family, each kid has a secret present and a PIN. Every day until Christmas they get a few guesses, and each guess gets a number: **#1 is the gift itself**, and smaller numbers are closer. The present on screen opens a little more as they get warmer, and the welcome screen charts who's getting closest.
 
-The gifts and PINs stay on your server. The kids' browsers only ever see names, guesses and scores.
+The gifts and PINs stay on your server. The kids' browsers only ever see their own family's names, guesses and scores.
 
 ## Quick start
 
 ```bash
 cp .env.example .env
-nano .env                       # pick a scorer and add its API key (see below)
+nano .env                       # set SIGNUP_CODE, pick a scorer and add its API key (see below)
 docker compose up -d --build
 ```
 
-Open `http://<your-server>:8080` (or whatever `PORT` you set in `.env`), tap **⚙ Grown-ups**, pick a grown-up PIN, then add each kid with a name, a secret gift, and a PIN.
+Open `http://<your-server>:8080` (or whatever `PORT` you set in `.env`), tap **Create a new family**, and enter a family name, a password, a grown-up PIN and your `SIGNUP_CODE`. Then add each kid with a name, a secret gift, and a PIN.
+
+## Families
+
+- **Signing up:** new families need the `SIGNUP_CODE` from `.env`. Give it only to families you invite. With no code set, sign-up is off.
+- **Signing in:** once per device with the family name and password. It stays signed in for 60 days. Then each kid taps their name and types their own PIN.
+- **Grown-up screen** (⚙ Grown-ups, behind the grown-up PIN): kids, gifts, PINs, guesses per day, resets, change the family password, sign this device out, or delete the family.
+- **Privacy:** a family can only reach its own kids, even through the API. Passwords are stored hashed. Gifts and kid PINs are stored in plain text in `state.json` on your server so grown-ups can view them, so treat that file as private.
+- **Upgrading from 1.x:** on first start your existing game moves into a family called `home`. Sign in with `home` and your old grown-up PIN as the password, then change the password under ⚙ Grown-ups.
+
 
 ## Scoring options
 
@@ -50,7 +59,7 @@ Pick one:
   Also set `TRUST_PROXY=1` in `.env` so the wrong-PIN pause applies per visitor.
 - **Your existing reverse proxy** (Caddy, Traefik, Nginx Proxy Manager): point it at your `PORT` (8080 by default), use HTTPS, and set `TRUST_PROXY=1`.
 
-If you share it publicly, anyone with the link can see the kids' names and the progress chart. Gifts and the grown-up screen stay behind PINs, and repeated wrong PINs are paused for a minute.
+Nothing is visible without a family sign-in. After 5 wrong passwords or PINs in a row, that visitor has to wait a minute.
 
 ## Everyday stuff
 
@@ -60,13 +69,14 @@ If you share it publicly, anyone with the link can see the kids' names and the p
 | Update after editing files | `docker compose up -d --build` |
 | Back up the game | `docker compose cp guess-the-gift:/app/data/state.json ./state-backup.json` |
 | Restore a backup | `docker compose cp ./state-backup.json guess-the-gift:/app/data/state.json && docker compose restart guess-the-gift` |
-| Forgot the grown-up PIN | Add `RESET_ADMIN_PIN=1` to `.env`, run `docker compose up -d`, open the game and pick a new PIN under ⚙ Grown-ups, then remove that line and run `docker compose up -d` again. Kids and guesses are kept. |
+| A family forgot its grown-up PIN | Add `RESET_ADMIN_PIN=<family name>` to `.env`, run `docker compose up -d`, have them pick a new PIN under ⚙ Grown-ups, then remove the line and run `docker compose up -d` again. |
+| A family forgot its password | Add `RESET_PASSWORD=<family name>:<new password>` to `.env`, run `docker compose up -d`, then remove the line and run `docker compose up -d` again. |
 
 The version number is in the `VERSION` file and shows when you hover over or tap the **?** button. Bump it when you change things.
 
 Daily guesses reset at midnight in the `TZ` you set. From December 25 every kid's gift is revealed.
 
-Resets are in the grown-up screen: reset one kid, clear everyone's guesses, or start over from scratch.
+Resets are in each family's grown-up screen: reset one kid, clear everyone's guesses, or start over from scratch (the family account stays).
 
 ## Files
 
