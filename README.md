@@ -81,10 +81,22 @@ Daily guesses reset at midnight in the `TZ` you set. From December 25 every kid'
 
 Resets are in each family's grown-up screen: reset one kid, clear everyone's guesses, or start over from scratch (the family account stays).
 
+## Developing
+
+No dependencies, just Node 22 or newer.
+
+```bash
+npm run dev     # http://localhost:8080 with a fake scorer and open sign-up, restarts on file changes
+npm test        # end-to-end API tests (also run by GitHub Actions before every image build)
+```
+
 ## Files
 
+- `server.js`: HTTP server, routes and the API
+- `lib/store.js`: saved data (families, sessions, score cache) in `data/state.json`
+- `lib/scorer.js`: asks the AI model how close a guess is
+- `public/`: the page (`index.html`, `app.css`, `app.js`), icons and banner art
+- `test/api.test.js`: end-to-end tests
 - `VERSION`: the version shown under the ? button
-- `server.js`: the whole backend (Node 20, no dependencies)
-- `public/index.html`: the game
 - `docker-compose.yml`, `docker-compose.build.yml`, `Dockerfile`, `.env.example`
-- `.github/workflows/docker.yml`: builds and publishes the image
+- `.github/workflows/docker.yml`: tests, then builds and publishes the image

@@ -1,0 +1,12 @@
+{
+  "name": "guess-the-gift",
+  "private": true,
+  "description": "A Contexto-style Christmas gift guessing game for families. Self-hosted, no dependencies.",
+  "main": "server.js",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "SCORER=mock ALLOW_OPEN_SIGNUP=1 DATA_DIR=./data node --watch server.js",
+    "test": "node --test"
+  }
+}

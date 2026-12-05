@@ -1,0 +1,469 @@
+// Guess the Gift: the page. Talks to server.js through /api/*.
+// Screens: family sign-in → who's playing (with progress chart) → one kid's game.
+
+const MAXR = 5000;                 // ranks run 1 (the gift) to MAXR (unrelated)
+const BULB_GAP = 40;               // px between light bulbs (matches wire-*.svg)
+const LIGHT_COLORS = ['#ff3b3b', '#ffd23f', '#3ddc84', '#3fa7ff', '#ff7ad9', '#ff9f1c'];
+const KID_COLORS = ['#c8102e', '#1fa463', '#e8a317', '#2a7fd4', '#8a4fbf', '#e0609a', '#0aa5a5', '#7a5230'];
+
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const show = (el, on) => el.classList.toggle('hide', !on);
+const pad = n => String(n).padStart(2, '0');
+const dayKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseDay = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const closeness = r => Math.max(0, 1 - Math.log(r) / Math.log(MAXR));   // 0 = cold … 1 = the gift
+const rankClass = r => (r <= 300 ? 'hot' : r <= 1500 ? 'warm' : 'cold');
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const focus = id => { try { $(id).focus(); } catch { /* not on screen */ } };
+
+/* ---------- state ---------- */
+let pub = { loading: true, kids: [] }; // the signed-in family's public view (or { needLogin })
+let pubJSON = '';                  // last rendered copy, to skip needless redraws
+let me = null, myPin = '';         // the kid who is playing, and their PIN
+let admin = null, token = '';      // grown-up view and unlock token
+let busy = false, lastWord = null;
+
+/* ---------- server calls ---------- */
+async function call(method, url, data) {
+  const headers = { 'content-type': 'application/json' };
+  if (token) headers['x-admin-token'] = token;
+  let r;
+  try { r = await fetch(url, { method, headers, body: data ? JSON.stringify(data) : undefined }); }
+  catch { throw { error: "Can't reach the game server. Check the connection." }; }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (j.needLogin && !url.startsWith('/api/family/')) signedOut(j);
+    throw Object.assign({ status: r.status }, j);
+  }
+  return j;
+}
+
+function signedOut(j = {}) {
+  pub = { needLogin: true, kids: [], ...j };
+  me = null; myPin = ''; token = ''; admin = null;
+  closeDialog(false);
+  render(true);
+}
+
+async function refresh(force = false) {
+  try {
+    const next = await call('GET', '/api/public');
+    $('verTxt').textContent = `Version ${next.version || 'unknown'}`;
+    pub = next;
+    if (!busy && !dialogOpen()) render(force);
+  } catch (e) {
+    if (e.needLogin) $('verTxt').textContent = `Version ${e.version || 'unknown'}`;
+    else $('msg').textContent = e.error || 'Could not load the game.';
+  }
+}
+
+/* ---------- banner decorations ---------- */
+$('snow').innerHTML = Array.from({ length: 28 }, (_, i) =>
+  `<i style="left:${(i * 37) % 100}%;animation-duration:${7 + (i * 13) % 9}s;animation-delay:-${(i * 7) % 11}s;transform:scale(${0.5 + (i % 4) * 0.25})"></i>`).join('');
+
+{ // one bulb at each sag of the wire, rebuilt only when the bulb count changes
+  const top = document.querySelector('.top');
+  let lastKey = '';
+  const hang = () => {
+    const across = Math.floor(top.clientWidth / BULB_GAP), down = Math.floor(top.clientHeight / BULB_GAP);
+    const key = across + 'x' + down;
+    if (key === lastKey) return;
+    lastKey = key;
+    let n = 0;
+    for (const el of top.querySelectorAll('.lights')) {
+      const horiz = el.classList.contains('t') || el.classList.contains('b');
+      let html = '';
+      for (let i = 0; i < (horiz ? across : down); i++, n++) {
+        const at = i * BULB_GAP + BULB_GAP / 2, rot = (i % 2 ? 14 : -14) + (horiz ? 0 : -90);
+        const pos = horiz ? `left:${at}px;top:12px` : `top:${at}px;left:12px`;
+        html += `<span class="bulb" style="${pos};--c:${LIGHT_COLORS[n % LIGHT_COLORS.length]};transform:rotate(${rot}deg);animation-delay:-${((n * 0.37) % 1.8).toFixed(2)}s"></span>`;
+      }
+      el.innerHTML = html;
+    }
+  };
+  new ResizeObserver(hang).observe(top);
+}
+
+/* ---------- screens ---------- */
+function daysLeft() {
+  const t = pub.today ? parseDay(pub.today) : new Date();
+  return Math.round((new Date(t.getFullYear(), 11, 25) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
+}
+
+function countdown() {
+  const dl = daysLeft();
+  const when = dl > 0 ? `<b>${dl}</b> ${dl === 1 ? 'sleep' : 'sleeps'} until Christmas`
+    : dl === 0 ? '<b>Merry Christmas!</b> Time to open presents!' : 'Christmas is over. See you next year!';
+  return (pub.family ? `<span class="fam">${esc(pub.family)}</span> · ` : '') + when;
+}
+
+// Which banner parts each screen shows
+function layout(screen) {
+  show($('auth'), screen === 'signin');
+  show($('gearBtn'), screen !== 'signin' && screen !== 'loading');
+  show($('who'), screen === 'pick');
+  show($('stage'), screen === 'play');
+  show($('legendBar'), screen === 'play' || screen === 'empty');
+  $('kids').classList.toggle('pick', screen === 'pick');
+  if (screen !== 'play') { show($('form'), false); show($('dots').parentElement, false); $('winBox').innerHTML = ''; }
+  if (screen !== 'pick') stopChart();
+  if (screen !== 'signin') { $('auth').dataset.mode = ''; $('auth').innerHTML = ''; }
+}
+
+function render(force = true) {
+  const json = JSON.stringify([pub, me, busy, lastWord]);
+  if (!force && json === pubJSON) return;
+  pubJSON = json;
+  $('count').innerHTML = countdown();
+
+  if (pub.loading) {
+    layout('loading');
+    $('kids').innerHTML = '';
+    $('list').innerHTML = '<div class="empty">Unwrapping…</div>';
+    return;
+  }
+  if (pub.needLogin) {
+    me = null; layout('signin');
+    $('kids').innerHTML = '';
+    $('list').innerHTML = '<div class="empty">Every family has its own private game. Sign in above to see yours.</div>';
+    if (!$('auth').dataset.mode) authForm('in');
+    return;
+  }
+  if (!pub.kids.length) {
+    me = null; layout('empty');
+    $('kids').innerHTML = '';
+    $('list').innerHTML = '<div class="empty">No players yet. A grown-up needs to tap <b>⚙ Grown-ups</b> and add each kid with their secret gift.</div>';
+    return;
+  }
+  if (me && !pub.kids.some(k => k.id === me.id)) me = null;
+  if (!me) {
+    layout('pick');
+    $('kids').innerHTML = pub.kids.map(k => `<button type="button" data-id="${esc(k.id)}">${esc(k.name || 'Player')}${k.won ? ' 🎁' : ''}</button>`).join('');
+    renderChart();
+    return;
+  }
+  layout('play');
+  renderGame(me);
+}
+
+function renderGame(k) {
+  $('kids').innerHTML = `<span class="as">Playing as <b>${esc(k.name)}</b></span><button type="button" class="glass" data-switch>Switch player</button>`;
+  const guesses = [...k.g].sort((a, b) => a.r - b.r);
+  const best = guesses[0]?.r ?? null;
+  const done = !!k.gift;                               // server only sends the gift once it's won or Christmas
+  const c = done ? 1 : best ? closeness(best) : 0;
+
+  // the present opens as guesses get warmer
+  $('lid').setAttribute('transform', done ? 'translate(40,-70) rotate(18 150 110)' : `translate(0,${-c * 46}) rotate(${-c * 10} 60 110)`);
+  const glow = $('glowE');
+  glow.setAttribute('rx', 20 + c * 120); glow.setAttribute('ry', 10 + c * 70); glow.setAttribute('opacity', c * 0.9);
+
+  $('best').innerHTML = k.won ? `Found it in <span>${k.g.length}</span> guesses!`
+    : best ? `Closest so far: <span>#${best}</span>` : `${esc(k.name)}, make your first guess!`;
+
+  const left = Math.max(0, k.perDay - k.usedToday);
+  show($('form'), !done); show($('dots').parentElement, !done);
+  $('dots').innerHTML = Array.from({ length: k.perDay }, (_, i) => `<i${i < k.perDay - left ? ' class="used"' : ''}></i>`).join('') + `<span>${left} left today</span>`;
+  $('gIn').disabled = $('gBtn').disabled = busy || left === 0;
+  $('gIn').placeholder = left === 0 ? 'All out! Come back tomorrow' : 'Type a guess…';
+
+  $('winBox').innerHTML = done ? `<div class="win"><h2>${k.won ? 'You got it!' : 'Merry Christmas!'}</h2><p>${esc(k.name)}'s gift is: ${esc(k.gift)}</p></div>` : '';
+  $('list').innerHTML = guesses.length
+    ? guesses.map(x => `<div class="row${x.w === lastWord ? ' latest' : ''}"><div class="fill ${rankClass(x.r)}" style="width:${x.r === 1 ? 100 : Math.max(4, Math.round(100 * closeness(x.r)))}%"></div><span class="w">${esc(x.w)}</span><span class="r">#${x.r}</span></div>`).join('')
+    : '<div class="empty">Your guesses will show up here, closest at the top.</div>';
+}
+
+/* ---------- progress chart (who's playing screen) ---------- */
+let chartRO = null;
+function stopChart() { if (chartRO) { chartRO.disconnect(); chartRO = null; } }
+
+function renderChart() {
+  const allDays = pub.kids.flatMap(k => k.g.map(x => x.d)).sort();
+  const today = pub.today || dayKey(new Date());
+  const days = [];
+  for (const d = parseDay(allDays[0] || today); dayKey(d) <= today && days.length < 60; d.setDate(d.getDate() + 1)) days.push(dayKey(d));
+
+  const lines = pub.kids.map((k, i) => {
+    let best = null;
+    const pts = days.map(day => { for (const x of k.g) if (x.d === day && (best === null || x.r < best)) best = x.r; return best; });
+    return { k, col: KID_COLORS[i % KID_COLORS.length], pts, best, n: k.g.length };
+  });
+
+  $('list').innerHTML = `<section class="prog"><h2>Who's getting closest?</h2><p>Each line is a kid's best guess so far. Higher is closer, and the top is the gift itself.</p>
+    <div class="fig" id="pfig"><svg id="psvg" role="img" aria-label="Each kid's closest guess by day"></svg></div>
+    <div class="plg">${lines.map(l => `<div><i style="background:${l.col}"></i>${esc(l.k.name || 'Player')}<span>${l.k.won ? '<b>Found it!</b>' : l.best ? `Best <b>#${l.best}</b> · ${plural(l.n, 'guess', 'guesses')}` : 'No guesses yet'}</span></div>`).join('')}</div></section>`;
+
+  const svg = $('psvg');
+  const draw = () => {
+    const W = svg.clientWidth, H = svg.clientHeight;
+    if (!W || !H) return;
+    const small = W < 520, L = small ? 44 : 56, R = 26, T = 18, B = 34, w = W - L - R, h = H - T - B;
+    const y = r => T + h * Math.log(r) / Math.log(MAXR);
+    const x = i => (days.length < 2 ? L + w / 2 : L + w * i / (days.length - 1));
+    const label = (tx, ty, text, anchor) => `<text x="${tx}" y="${ty}" text-anchor="${anchor}" font-size="12" fill="currentColor" opacity=".7">${text}</text>`;
+    let out = (small ? [1, 50, 1000] : [1, 10, 100, 1000, MAXR]).map(r =>
+      `<line x1="${L}" x2="${L + w}" y1="${y(r)}" y2="${y(r)}" stroke="currentColor" opacity=".12"/>` + label(L - 8, y(r) + 4, r === 1 ? 'Gift' : '#' + r, 'end')).join('');
+    const step = Math.max(1, Math.ceil(days.length / (small ? 4 : 7)));
+    out += days.map((d, i) => (i % step && i !== days.length - 1) ? ''
+      : label(x(i), H - 10, esc(parseDay(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })), 'middle')).join('');
+    for (const l of lines) {
+      const path = l.pts.map((r, i) => (r === null ? '' : `${x(i).toFixed(1)} ${y(r).toFixed(1)}`)).filter(Boolean);
+      if (path.length > 1) out += `<path d="M${path.join('L')}" fill="none" stroke="${l.col}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+      const last = l.pts.at(-1);
+      if (last !== null && last !== undefined) out += `<circle cx="${x(days.length - 1)}" cy="${y(last)}" r="6" fill="${l.col}" stroke="var(--card)" stroke-width="2"/>`;
+    }
+    if (!allDays.length) out += `<text x="${L + w / 2}" y="${T + h / 2}" text-anchor="middle" font-size="15" fill="currentColor" opacity=".6">Lines appear after the first guesses</text>`;
+    svg.innerHTML = out;
+  };
+  stopChart();
+  chartRO = new ResizeObserver(draw);
+  chartRO.observe($('pfig'));
+}
+
+/* ---------- family sign in / create a family ---------- */
+function authForm(mode) {
+  const A = $('auth'), signup = pub.signup || 'off';
+  A.dataset.mode = mode;
+  const signingIn = mode === 'in';
+  A.innerHTML = `<form id="af">
+    <h2>${signingIn ? 'Family sign in' : 'Create a family'}</h2>
+    <p>${signingIn ? 'Sign in once on this device. Then each kid uses their own PIN.' : "You'll use the family name and password to sign in. The grown-up PIN keeps the kids out of the setup screen."}</p>
+    <label for="aN">Family name</label><input id="aN" autocomplete="username" maxlength="30" autocapitalize="none"${signingIn ? '' : ' placeholder="e.g. The Garcias"'}>
+    <label for="aP">Family password</label><input id="aP" type="password" maxlength="200" autocomplete="${signingIn ? 'current-password' : 'new-password'}"${signingIn ? '' : ' placeholder="At least 6 characters"'}>
+    ${signingIn ? '' : '<label for="aPin">Grown-up PIN</label><input id="aPin" type="password" inputmode="numeric" maxlength="8" placeholder="3 to 8 digits">'}
+    ${!signingIn && signup === 'code' ? '<label for="aC">Invite code</label><input id="aC" maxlength="64" autocapitalize="none">' : ''}
+    <div class="err" id="aE"></div>
+    <div class="row2"><button class="pri" id="aGo">${signingIn ? 'Sign in' : 'Create family'}</button>
+      ${signingIn && signup === 'off' ? '' : `<button type="button" class="lnk" id="aSw">${signingIn ? 'Create a new family' : 'I already have one'}</button>`}</div>
+  </form>`;
+  $('aSw')?.addEventListener('click', () => authForm(signingIn ? 'up' : 'in'));
+  $('af').addEventListener('submit', async e => {
+    e.preventDefault();
+    $('aGo').disabled = true; $('aE').textContent = '';
+    try {
+      const creds = { name: $('aN').value, password: $('aP').value };
+      if (signingIn) await call('POST', '/api/family/login', creds);
+      else token = (await call('POST', '/api/family/signup', { ...creds, adminPin: $('aPin').value, code: $('aC')?.value || '' })).token;
+      A.dataset.mode = '';
+      await refresh(true);
+      if (!signingIn) { admin = await call('GET', '/api/admin/state'); setup('Welcome! Add each kid with a secret gift and a PIN.'); }
+    } catch (err) { $('aE').textContent = err.error || 'Try again.'; $('aGo').disabled = false; }
+  });
+  focus('aN');
+}
+
+/* ---------- kids: pick a player, then guess ---------- */
+$('kids').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.hasAttribute('data-switch')) { me = null; myPin = ''; lastWord = null; $('msg').textContent = ''; refresh(true); return; }
+  const k = pub.kids.find(x => x.id === b.dataset.id);
+  if (!k) return;
+  openDialog(`<h2 id="pTitle">Hi, ${esc(k.name)}!</h2><p>Type your secret PIN.</p>
+    <label for="kp" class="hide">PIN</label><input id="kp" class="pinbig" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
+    <div class="err" id="pe"></div>
+    <div class="p-act"><button class="pri" id="kOk">Let's play</button><button class="sec" id="kX">Not me</button></div>`);
+  const go = async () => {
+    const pin = $('kp').value.trim();
+    $('kOk').disabled = true;
+    try {
+      me = (await call('POST', `/api/kid/${encodeURIComponent(k.id)}/login`, { pin })).kid;
+      myPin = pin; lastWord = null; $('msg').textContent = '';
+      closeDialog(false); render(); focus('gIn');
+    } catch (err) { $('pe').textContent = err.error || 'Try again.'; $('kp').value = ''; focus('kp'); $('kOk').disabled = false; }
+  };
+  $('kOk').onclick = go;
+  $('kp').onkeydown = e2 => { if (e2.key === 'Enter') go(); };
+  $('kX').onclick = () => closeDialog();
+});
+
+const reaction = n => (n === 1 ? '🎉 YOU FOUND IT! 🎉' : n <= 50 ? `Ooh, so close! #${n}` : n <= 300 ? `Getting warm… #${n}` : n <= 1500 ? `A little chilly. #${n}` : `Brrr, cold! #${n}`);
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const word = $('gIn').value.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!me || busy || !word) return;
+  busy = true; $('msg').textContent = 'Checking under the tree…'; render();
+  try {
+    const { kid, result: x } = await call('POST', `/api/kid/${encodeURIComponent(me.id)}/guess`, { pin: myPin, word });
+    me = kid; $('gIn').value = '';
+    if (x.dup) { lastWord = x.w; $('msg').textContent = `You already tried "${x.w}". It was #${x.r}.`; }
+    else if (x.invalid) $('msg').textContent = "Hmm, I don't know that word. Try another (it didn't count).";
+    else { lastWord = x.w; $('msg').textContent = reaction(x.r); }
+  } catch (err) {
+    if (err.kid) me = err.kid;
+    if (err.status === 401) { me = null; myPin = ''; }
+    $('msg').textContent = err.error || "Something went wrong. Try again (it didn't count).";
+  }
+  busy = false; render(); focus('gIn');
+});
+
+/* ---------- dialogs ---------- */
+const P = $('panel');
+const dialogOpen = () => !$('ov').classList.contains('hide');
+function openDialog(html) { P.innerHTML = html; show($('ov'), true); P.querySelector('input')?.focus(); }
+function closeDialog(reload = true) { show($('ov'), false); P.innerHTML = ''; if (reload) refresh(true); }
+$('ov').addEventListener('click', e => { if (e.target.id === 'ov') closeDialog(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && dialogOpen()) closeDialog(); });
+
+const actions = (...btns) => `<div class="p-act">${btns.join('')}</div>`;
+const btn = (id, cls, text) => `<button class="${cls}" id="${id}">${text}</button>`;
+
+function confirmDialog(title, text, yes, fn) {
+  openDialog(`<h2 id="pTitle">${title}</h2><p>${text}</p><div class="err" id="pe"></div>` + actions(btn('cY', 'bigwarn', esc(yes)), btn('cN', 'sec', 'Cancel')));
+  $('cN').onclick = () => setup();
+  focus('cN');
+  $('cY').onclick = async () => {
+    $('cY').disabled = true;
+    try { await fn(); } catch (e) { $('pe').textContent = e.error || 'Something went wrong. Try again.'; $('cY').disabled = false; }
+  };
+}
+
+// A small form inside the grown-up screen: fields, a submit button, and what to do with the values
+function formDialog(title, text, fields, submit, cls, fn) {
+  openDialog(`<h2 id="pTitle">${title}</h2><p>${text}</p>` +
+    fields.map(f => `<label for="${f.id}">${f.label}</label><input id="${f.id}" type="password" autocomplete="${f.auto}"${f.hint ? ` placeholder="${f.hint}"` : ''}>`).join('') +
+    '<div class="err" id="pe"></div>' + actions(btn('fGo', cls, submit), btn('fX', 'sec', 'Cancel')));
+  $('fX').onclick = () => setup();
+  $('fGo').onclick = async () => {
+    $('fGo').disabled = true;
+    try { await fn(Object.fromEntries(fields.map(f => [f.id, $(f.id).value]))); }
+    catch (err) { $('pe').textContent = err.error || 'Try again.'; $('fGo').disabled = false; }
+  };
+}
+
+/* ---------- grown-up screen ---------- */
+$('gearBtn').addEventListener('click', async () => {
+  if (token) { try { admin = await call('GET', '/api/admin/state'); setup(); return; } catch { token = ''; } }
+  const first = !pub.setup;
+  openDialog(`<h2 id="pTitle">${first ? 'Grown-up setup' : 'Grown-ups only'}</h2>
+    <p>${first ? "Pick a PIN so the kids can't peek at the secret gifts." : 'Enter the PIN to see the setup.'}</p>
+    <label for="p1">${first ? 'New PIN' : 'PIN'}</label><input id="p1" type="password" inputmode="numeric" maxlength="8">
+    <div class="err" id="pe"></div>` + actions(btn('pOk', 'pri', first ? 'Continue' : 'Unlock'), btn('pX', 'sec', 'Cancel')));
+  const go = async () => {
+    try {
+      token = (await call('POST', first ? '/api/admin/init' : '/api/admin/login', { pin: $('p1').value.trim() })).token;
+      admin = await call('GET', '/api/admin/state');
+      setup();
+    } catch (err) { $('pe').textContent = err.error || 'Try again.'; }
+  };
+  $('pOk').onclick = go;
+  $('p1').onkeydown = e => { if (e.key === 'Enter') go(); };
+  $('pX').onclick = () => closeDialog();
+});
+
+function kidRow(k, i) {
+  const status = k.id
+    ? `${plural(k.count || 0, 'guess', 'guesses')} so far${k.won ? ' · found it!' : ''} · <button class="del inline" data-reset="${i}">Reset ${esc(k.name || 'this kid')}'s game</button>`
+    : 'New, not saved yet';
+  return `<div class="krow">
+    <div class="nm"><label for="n${i}">Name</label><input id="n${i}" value="${esc(k.name)}" maxlength="20"></div>
+    <div class="gf"><label for="s${i}">Secret gift</label><input id="s${i}" type="password" value="${esc(k.gift)}" maxlength="40" data-peek></div>
+    <div class="pn"><label for="p${i}">Kid's PIN</label><input id="p${i}" type="password" inputmode="numeric" maxlength="8" value="${esc(k.pin)}" data-peek autocomplete="off"></div>
+    <button class="del" data-del="${i}" aria-label="Remove ${esc(k.name)}">Remove</button>
+    <small>${status}</small></div>`;
+}
+
+function setup(msg) {
+  openDialog(`<h2 id="pTitle">Grown-up setup</h2>
+    <p>Give each kid one secret gift: one or two words work best, like "scooter" or "art set", and a PIN they'll type to play. Changing a gift starts that kid over.</p>
+    <div id="krows">${admin.kids.map(kidRow).join('') || '<p>No kids yet.</p>'}</div>
+    ${actions(btn('addK', 'sec', '+ Add a kid'), btn('peek', 'sec', 'Show gifts &amp; PINs'))}
+    <label for="per">Guesses per day</label><select id="per">${[1, 2, 3, 4, 5, 6, 8, 10, 15].map(n => `<option${n === admin.perDay ? ' selected' : ''}>${n}</option>`).join('')}</select>
+    <div class="err" id="pe">${esc(msg || '')}</div>
+    ${actions(btn('pSave', 'pri', 'Save'), btn('pX', 'sec', 'Close'), btn('lock', 'sec', 'Lock'))}
+    <div class="danger"><h3>Family account</h3><p>Signed in as <b>${esc(admin.family)}</b> (sign-in name: ${esc(admin.familyLogin)}).</p>
+      ${actions(btn('fOut', 'sec', 'Sign out of this device'), btn('fPw', 'sec', 'Change family password'))}</div>
+    <div class="danger"><h3>Grown-up PIN</h3>
+      ${actions('<input id="newPin" type="password" inputmode="numeric" maxlength="8" placeholder="New grown-up PIN" aria-label="New grown-up PIN">', btn('pinBtn', 'sec', 'Change'))}</div>
+    <div class="danger"><h3>Reset the whole game</h3><p>Use a reset button under a kid's name to reset just that kid.</p>
+      ${actions(btn('rAll', 'warnbtn', "Clear everyone's guesses"), btn('rWipe', 'warnbtn', 'Start over from scratch'))}
+      ${actions(btn('fDel', 'warnbtn', 'Delete this family'))}</div>`);
+
+  $('pX').onclick = () => closeDialog();
+  $('lock').onclick = () => { token = ''; admin = null; closeDialog(); };
+  $('pSave').onclick = () => { keep(); saveAdmin(); };
+  $('peek').onclick = () => P.querySelectorAll('[data-peek]').forEach(x => { x.type = x.type === 'password' ? 'text' : 'password'; });
+  $('addK').onclick = () => {
+    keep(); admin.kids.push({ name: '', gift: '', pin: '' }); setup();
+    const last = P.querySelector('#krows .krow:last-child');
+    last?.scrollIntoView({ block: 'nearest' }); last?.querySelector('input').focus();
+  };
+
+  P.querySelectorAll('[data-del]').forEach(b => { b.onclick = () => {
+    keep();
+    const i = +b.dataset.del, k = admin.kids[i];
+    if (!k.id) { admin.kids.splice(i, 1); setup(); return; }
+    confirmDialog(`Remove ${esc(k.name || 'this kid')}?`, `${esc(k.name || 'Their')} game, guesses and gift will be deleted.`, 'Yes, remove',
+      () => { admin.kids.splice(i, 1); return saveAdmin(`${k.name || 'That kid'} was removed.`); });
+  }; });
+  P.querySelectorAll('[data-reset]').forEach(b => { b.onclick = () => {
+    keep();
+    const k = admin.kids[+b.dataset.reset];
+    confirmDialog(`Reset ${esc(k.name || 'this kid')}'s game?`, `All of ${esc(k.name || 'their')}'s guesses will be erased and they get today's guesses back. Their gift and PIN stay the same.`, 'Yes, reset',
+      () => resetGuesses({ id: k.id }, `${k.name || 'That kid'}'s game was reset.`));
+  }; });
+
+  $('rAll').onclick = () => { keep(); confirmDialog("Clear everyone's guesses?", "Every kid's guesses are erased and everyone starts fresh today. Names, gifts and PINs stay.", 'Yes, clear all',
+    () => resetGuesses({}, "Everyone's guesses were cleared.")); };
+  $('rWipe').onclick = () => confirmDialog('Start over from scratch?', 'This removes every kid, gift and guess in your family. Your family sign-in and grown-up PIN stay. It cannot be undone.', 'Yes, erase everything',
+    async () => { admin = await call('POST', '/api/admin/wipe'); me = null; setup('Everything was erased. Add your kids again.'); });
+  $('pinBtn').onclick = async () => {
+    keep();
+    try { await call('POST', '/api/admin/pin', { pin: $('newPin').value.trim() }); setup('Grown-up PIN changed.'); }
+    catch (err) { $('pe').textContent = err.error || 'Try again.'; }
+  };
+  $('fOut').onclick = async () => { try { await call('POST', '/api/family/logout'); } catch { /* signing out anyway */ } signedOut({ signup: pub.signup }); refresh(true); };
+  $('fPw').onclick = () => { keep(); formDialog('Change family password', 'Other devices will be signed out and need the new password.',
+    [{ id: 'cpO', label: 'Current password', auto: 'current-password' }, { id: 'cpN', label: 'New password', auto: 'new-password', hint: 'At least 6 characters' }],
+    'Change password', 'pri', async v => { await call('POST', '/api/admin/password', { current: v.cpO, password: v.cpN }); setup('Family password changed.'); }); };
+  $('fDel').onclick = () => { keep(); formDialog('Delete this family?', `This permanently deletes ${esc(admin.family || 'your family')}: every kid, gift, guess and PIN. Type the family password to confirm.`,
+    [{ id: 'dP', label: 'Family password', auto: 'current-password' }],
+    'Delete forever', 'bigwarn', async v => { await call('POST', '/api/admin/delete-family', { password: v.dP }); signedOut({ signup: pub.signup }); refresh(true); $('msg').textContent = 'Your family was deleted.'; }); };
+}
+
+// Copy what's typed in the grown-up screen into `admin`, so redraws don't lose unsaved edits
+function keep() {
+  admin.kids.forEach((k, i) => {
+    if (!$('n' + i)) return;
+    k.name = $('n' + i).value.trim(); k.gift = $('s' + i).value.trim(); k.pin = $('p' + i).value.trim();
+  });
+  if ($('per')) admin.perDay = +$('per').value;
+}
+
+// Reset guesses on the server but keep any unsaved edits on screen
+async function resetGuesses(which, msg) {
+  const pending = admin.kids;
+  admin = await call('POST', '/api/admin/reset', which);
+  for (const k of admin.kids) { const p = pending.find(x => x.id === k.id); if (p) Object.assign(k, { name: p.name, gift: p.gift, pin: p.pin }); }
+  admin.kids.push(...pending.filter(x => !x.id));
+  setup(msg);
+}
+
+async function saveAdmin(msg) {
+  try {
+    admin = await call('PUT', '/api/admin/state', { perDay: admin.perDay, kids: admin.kids.map(({ id, name, gift, pin }) => ({ id, name, gift, pin })) });
+    if (msg) setup(msg); else closeDialog();
+  } catch (err) {
+    if (err.status === 401) { token = ''; closeDialog(); $('msg').textContent = 'Please unlock the grown-up setup again.'; return; }
+    setup(); $('pe').textContent = err.error || 'Could not save.';
+  }
+}
+
+/* ---------- version popover ---------- */
+$('verBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  $('verBtn').setAttribute('aria-expanded', $('ver').classList.toggle('open'));
+});
+document.addEventListener('click', e => {
+  if (!$('ver').contains(e.target)) { $('ver').classList.remove('open'); $('verBtn').setAttribute('aria-expanded', 'false'); }
+});
+
+/* ---------- start ---------- */
+render();
+refresh(true);
+// keep the who's-playing chart fresh while it's on screen (redraws only if something changed)
+setInterval(() => { if (!me && !document.hidden) refresh(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !me) refresh(); });

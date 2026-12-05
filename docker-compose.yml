@@ -5,6 +5,7 @@ services:
     image: ghcr.io/jrl1644/guessthegift:latest
     pull_policy: always
     container_name: guess-the-gift
+    init: true
     restart: unless-stopped
     env_file: .env
     environment:
