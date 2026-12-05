@@ -34,8 +34,9 @@ Pick one in `.env` with `SCORER`, and fill in that option's lines (`.env.example
 | `SCORER` | Works with | You set |
 |---|---|---|
 | `anthropic` | Claude | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (default `claude-haiku-5-5`) |
-| `grok` | Grok from xAI | `XAI_API_KEY`, `XAI_MODEL` (base URL defaults to `https://api.x.ai/v1`) |
-| `openai` | Any OpenAI-compatible API: OpenAI, OpenRouter, Groq, Mistral, DeepSeek, Together, LM Studio, vLLM… | `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL` |
+| `groq` | Groq (groq.com, keys start `gsk_`) | `GROQ_API_KEY`, `GROQ_MODEL` (default `openai/gpt-oss-20b`) |
+| `grok` | Grok from xAI (keys start `xai-`; a different company from Groq) | `XAI_API_KEY`, `XAI_MODEL` (base URL defaults to `https://api.x.ai/v1`) |
+| `openai` | Any OpenAI-compatible API: OpenAI, OpenRouter, Mistral, DeepSeek, Together, LM Studio, vLLM… | `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL` |
 | `gemini` | Google Gemini | `GEMINI_API_KEY`, `GEMINI_MODEL` |
 | `ollama` | A local model, free and private | `OLLAMA_URL`, `OLLAMA_MODEL` |
 
