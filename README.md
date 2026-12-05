@@ -8,7 +8,7 @@ The gifts and PINs stay on your server. The kids' browsers only ever see names, 
 
 ```bash
 cp .env.example .env
-nano .env                       # add your ANTHROPIC_API_KEY (or switch to Ollama, see below)
+nano .env                       # pick a scorer and add its API key (see below)
 docker compose up -d --build
 ```
 
@@ -18,9 +18,18 @@ Open `http://<your-server>:8080` (or whatever `PORT` you set in `.env`), tap **â
 
 Guesses are scored by an AI model, which judges how related each word is to the gift. Scores are saved, so the same word always gets the same number.
 
-**Anthropic API (recommended).** Set `SCORER=anthropic` and `ANTHROPIC_API_KEY` in `.env`. The default model is `claude-haiku-5-5`, which is fast and cheap: a whole December of guessing for a few kids costs pennies.
+Pick one in `.env` with `SCORER`, and fill in that option's lines (`.env.example` has all of them):
 
-**Ollama (local, free).** In `.env` set `SCORER=ollama` and comment out the Anthropic lines, then:
+| `SCORER` | Works with | You set |
+|---|---|---|
+| `anthropic` | Claude | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (default `claude-haiku-5-5`) |
+| `openai` | Any OpenAI-compatible API: OpenAI, OpenRouter, Groq, Mistral, DeepSeek, Together, LM Studio, vLLMâ€¦ | `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL` |
+| `gemini` | Google Gemini | `GEMINI_API_KEY`, `GEMINI_MODEL` |
+| `ollama` | A local model, free and private | `OLLAMA_URL`, `OLLAMA_MODEL` |
+
+If you leave `SCORER` out, the first API key it finds decides. A small, cheap model is plenty: a whole December of guessing for a few kids costs pennies on any of the paid APIs. The startup log (`docker compose logs guess-the-gift`) shows which scorer and model are in use, and scoring errors show up there too.
+
+**Running Ollama in this stack:** set `SCORER=ollama`, then:
 
 ```bash
 docker compose --profile ollama up -d --build

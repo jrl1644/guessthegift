@@ -11,7 +11,14 @@ const PORT = +process.env.PORT || 8080;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const FILE = path.join(DATA_DIR, 'state.json');
 const PUBLIC = path.join(__dirname, 'public');
-const SCORER = (process.env.SCORER || (process.env.ANTHROPIC_API_KEY ? 'anthropic' : 'ollama')).toLowerCase();
+const env = process.env;
+// Which AI scores guesses: anthropic | openai (any OpenAI-compatible API) | gemini | ollama.
+// If SCORER isn't set, the first API key found decides.
+const SCORER = (env.SCORER || (env.ANTHROPIC_API_KEY ? 'anthropic' : env.OPENAI_API_KEY ? 'openai' : env.GEMINI_API_KEY ? 'gemini' : 'ollama')).toLowerCase();
+const OPENAI_BASE_URL = (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
+const OPENAI_MODEL = env.OPENAI_MODEL || '';
+const GEMINI_MODEL = env.GEMINI_MODEL || '';
+const GEMINI_BASE_URL = (env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
 const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
 const OLLAMA_URL = (process.env.OLLAMA_URL || 'http://ollama:11434').replace(/\/$/, '');
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'llama3.1:8b';
@@ -93,6 +100,35 @@ async function askModel(prompt) {
     const j = await r.json();
     return parseJSON((j.content || []).map(c => c.text || '').join(''));
   }
+  if (SCORER === 'openai') {
+    if (!OPENAI_MODEL) throw new Error('Set OPENAI_MODEL in .env');
+    const h = { 'content-type': 'application/json' };
+    if (env.OPENAI_API_KEY) h.authorization = 'Bearer ' + env.OPENAI_API_KEY;
+    if (/openrouter\.ai/.test(OPENAI_BASE_URL)) { h['HTTP-Referer'] = 'https://github.com/jrl1644/guessthegift'; h['X-Title'] = 'Guess the Gift'; }
+    const r = await fetch(OPENAI_BASE_URL + '/chat/completions', {
+      method: 'POST', headers: h,
+      body: JSON.stringify({ model: OPENAI_MODEL, messages: [{ role: 'user', content: prompt }] }),
+      signal: AbortSignal.timeout(60000)
+    });
+    if (!r.ok) throw new Error('OpenAI-compatible API ' + r.status + ': ' + (await r.text()).slice(0, 300));
+    const j = await r.json();
+    const msg = j.choices && j.choices[0] && j.choices[0].message;
+    const text = msg && (typeof msg.content === 'string' ? msg.content : (msg.content || []).map(c => c.text || '').join(''));
+    return parseJSON(text);
+  }
+  if (SCORER === 'gemini') {
+    if (!GEMINI_MODEL) throw new Error('Set GEMINI_MODEL in .env');
+    const r = await fetch(`${GEMINI_BASE_URL}/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY || '' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } }),
+      signal: AbortSignal.timeout(60000)
+    });
+    if (!r.ok) throw new Error('Gemini API ' + r.status + ': ' + (await r.text()).slice(0, 300));
+    const j = await r.json();
+    const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+    return parseJSON(parts.map(p => p.text || '').join(''));
+  }
+  if (SCORER !== 'ollama') throw new Error('Unknown SCORER "' + SCORER + '". Use anthropic, openai, gemini or ollama.');
   const r = await fetch(OLLAMA_URL + '/api/chat', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ model: OLLAMA_MODEL, stream: false, format: 'json', options: { temperature: 0.2 }, messages: [{ role: 'user', content: prompt }] }),
@@ -234,4 +270,8 @@ http.createServer(async (req, res) => {
   } catch (e) {
     console.error(e); if (!res.headersSent) send(res, 400, { error: 'Bad request' });
   }
-}).listen(PORT, () => console.log(`Guess the Gift v${VERSION} on :${PORT} (scorer: ${SCORER}${SCORER === 'anthropic' ? ' ' + ANTHROPIC_MODEL : SCORER === 'ollama' ? ' ' + OLLAMA_MODEL + ' @ ' + OLLAMA_URL : ''}, day ${today()})`));
+}).listen(PORT, () => console.log(`Guess the Gift v${VERSION} on :${PORT} (scorer: ${scorerLabel()}, day ${today()})`));
+function scorerLabel() {
+  return { anthropic: 'anthropic ' + ANTHROPIC_MODEL, openai: 'openai-compatible ' + (OPENAI_MODEL || '(OPENAI_MODEL not set!)') + ' @ ' + OPENAI_BASE_URL,
+    gemini: 'gemini ' + (GEMINI_MODEL || '(GEMINI_MODEL not set!)'), ollama: 'ollama ' + OLLAMA_MODEL + ' @ ' + OLLAMA_URL, mock: 'mock (testing)' }[SCORER] || SCORER + ' (unknown!)';
+}
