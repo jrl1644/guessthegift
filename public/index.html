@@ -27,7 +27,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 <body>
 
 <style>
-.top{background:var(--pine);color:#fff;position:relative;overflow:hidden;padding:18px max(5vw,16px) 28px}
+.top{background:var(--pine) url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'><g fill-opacity='.15'><g transform='translate(22 26) rotate(-8 24 24)'><rect y='12' width='48' height='38' rx='3' fill='%23c8102e'/><rect x='-3' y='4' width='54' height='11' rx='2' fill='%23c8102e'/><rect x='20' y='4' width='8' height='46' fill='%23f2c14e'/><path d='M24 4C14-8 4 0 12 4ZM24 4C34-8 44 0 36 4Z' fill='%23f2c14e'/></g><g transform='translate(118 18) rotate(10 22 22)'><rect y='14' width='40' height='30' rx='3' fill='%23f2c14e'/><rect x='-3' y='7' width='46' height='10' rx='2' fill='%23f2c14e'/><rect x='16' y='7' width='8' height='37' fill='%23ffffff'/><path d='M20 7C11-4 2 2 9 7ZM20 7C29-4 38 2 31 7Z' fill='%23ffffff'/></g><g transform='translate(70 112) rotate(6 30 30)'><rect y='16' width='58' height='44' rx='3' fill='%23ffffff'/><rect x='-3' y='7' width='64' height='12' rx='2' fill='%23ffffff'/><rect x='25' y='7' width='9' height='53' fill='%23c8102e'/><path d='M29 7C17-7 6 1 15 7ZM29 7C41-7 52 1 43 7Z' fill='%23c8102e'/></g><g transform='translate(156 128) rotate(-12 16 16)'><rect y='10' width='30' height='24' rx='2' fill='%23c8102e'/><rect x='-2' y='5' width='34' height='8' rx='2' fill='%23c8102e'/><rect x='12' y='5' width='6' height='29' fill='%23ffffff'/></g><g transform='translate(8 140) rotate(14 16 16)'><rect y='10' width='32' height='26' rx='2' fill='%23f2c14e'/><rect x='-2' y='5' width='36' height='8' rx='2' fill='%23f2c14e'/><rect x='13' y='5' width='6' height='31' fill='%23c8102e'/></g></g></svg>") 0 0/200px 200px;color:#fff;position:relative;overflow:hidden;padding:38px max(5vw,34px) 44px}
+.lights{position:absolute;pointer-events:none}
+.lights.t,.lights.b{left:0;right:0;height:24px;background:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='24'><path d='M0 6Q20 18 40 6' fill='none' stroke='%23051a12' stroke-width='2.2'/></svg>") repeat-x}
+.lights.t{top:0}.lights.b{bottom:0;transform:scaleY(-1)}
+.lights.l,.lights.r{top:0;bottom:0;width:24px;background:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='40'><path d='M6 0Q18 20 6 40' fill='none' stroke='%23051a12' stroke-width='2.2'/></svg>") repeat-y}
+.lights.l{left:0}.lights.r{right:0;transform:scaleX(-1)}
+.bulb{position:absolute;width:10px;height:15px;margin:-2px 0 0 -5px;border-radius:50% 50% 45% 45%/60% 60% 40% 40%;background:var(--c);box-shadow:0 0 8px 2px var(--c);animation:tw 1.8s ease-in-out infinite alternate}
+.bulb::before{content:"";position:absolute;left:2px;top:-4px;width:6px;height:5px;border-radius:1px;background:#3d4a2e}
+@keyframes tw{0%{opacity:1;box-shadow:0 0 10px 3px var(--c)}100%{opacity:.45;box-shadow:0 0 2px 0 var(--c)}}
 .snow{position:absolute;inset:0;pointer-events:none}
 .snow i{position:absolute;top:-10px;width:6px;height:6px;border-radius:50%;background:#fff;opacity:.7;animation:fall linear infinite}
 @keyframes fall{to{transform:translateY(110vh) translateX(20px)}}
@@ -62,6 +70,7 @@ form.guess button:disabled{opacity:.5;cursor:default}
 </style>
 <header class="top">
   <div class="snow" id="snow" aria-hidden="true"></div>
+  <div class="lights t" aria-hidden="true"></div><div class="lights b" aria-hidden="true"></div><div class="lights l" aria-hidden="true"></div><div class="lights r" aria-hidden="true"></div>
   <div class="bar"><h1>Guess the Gift</h1><div class="ver" id="ver"><button class="gear qbtn" id="verBtn" type="button" aria-label="About this version" aria-expanded="false" aria-controls="verPop">?</button><div class="verpop" id="verPop" role="tooltip"><b>Guess the Gift</b><span id="verTxt">Version …</span><br><a href="https://github.com/jrl1644/guessthegift" target="_blank" rel="noopener">View on GitHub</a></div></div><button class="gear" id="gearBtn" aria-label="Grown-up setup">⚙ Grown-ups</button></div>
   <div class="count" id="count"></div>
   <div class="who hide" id="who"><h2>Who's playing?</h2><p>Tap your name and type your secret PIN.</p></div>
@@ -97,6 +106,27 @@ form.guess button:disabled{opacity:.5;cursor:default}
   <div class="meta"><div class="dots" id="dots"></div></div>
   <div class="msg" id="msg" role="status" aria-live="polite"></div>
 </header>
+<script>
+{
+/* string lights around the banner: one bulb at each sag of the wire */
+const cols=['#ff3b3b','#ffd23f','#3ddc84','#3fa7ff','#ff7ad9','#ff9f1c'];
+const top=document.querySelector('.top');
+const hang=()=>{
+  const W=top.clientWidth,H=top.clientHeight;let n=0;
+  for(const el of top.querySelectorAll('.lights')){
+    const horiz=el.classList.contains('t')||el.classList.contains('b');
+    const len=horiz?W:H,count=Math.floor(len/40);let h='';
+    for(let i=0;i<count;i++){
+      const p=i*40+20,c=cols[(n++)%cols.length],rot=(i%2?14:-14)+(horiz?0:-90);
+      h+=horiz?`<span class="bulb" style="left:${p}px;top:12px;--c:${c};transform:rotate(${rot}deg);animation-delay:-${(n*0.37)%1.8}s"></span>`
+              :`<span class="bulb" style="top:${p}px;left:12px;--c:${c};transform:rotate(${rot}deg);animation-delay:-${(n*0.37)%1.8}s"></span>`;
+    }
+    el.innerHTML=h;
+  }
+};
+const lightsRO=new ResizeObserver(hang);lightsRO.observe(top);hang();
+}
+</script>
 
 <style>
 .band{padding:clamp(22px,4vw,44px) max(5vw,16px)}
