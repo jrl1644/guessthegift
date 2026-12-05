@@ -42,6 +42,9 @@ button:disabled{opacity:.5;cursor:default}
 .snow{inset:0}
 .snow i{position:absolute;top:-10px;width:6px;height:6px;border-radius:50%;background:#fff;opacity:.7;animation:fall linear infinite}
 @keyframes fall{to{transform:translateY(110vh) translateX(20px)}}
+.snow b{background:url(snowflake.svg) center/contain no-repeat}
+.snow b{position:absolute;top:-60px;width:var(--s);height:var(--s);opacity:.7;filter:drop-shadow(0 0 3px rgba(200,235,255,.8));animation:bigsnow var(--t) linear var(--d) infinite}
+@keyframes bigsnow{0%{transform:translate(0,0) rotate(0)}25%{transform:translate(var(--sway),28vh) rotate(90deg)}50%{transform:translate(0,56vh) rotate(180deg)}75%{transform:translate(calc(var(--sway) * -1),84vh) rotate(270deg)}100%{transform:translate(0,112vh) rotate(360deg)}}
 .lights.t,.lights.b{left:0;right:0;height:24px;background:url(wire-h.svg) repeat-x}
 .lights.l,.lights.r{top:0;bottom:0;width:24px;background:url(wire-v.svg) repeat-y}
 .lights.t{top:0}.lights.b{bottom:0;transform:scaleY(-1)}

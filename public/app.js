@@ -64,7 +64,9 @@ async function refresh(force = false) {
 
 /* ---------- banner decorations ---------- */
 $('snow').innerHTML = Array.from({ length: 28 }, (_, i) =>
-  `<i style="left:${(i * 37) % 100}%;animation-duration:${7 + (i * 13) % 9}s;animation-delay:-${(i * 7) % 11}s;transform:scale(${0.5 + (i % 4) * 0.25})"></i>`).join('');
+  `<i style="left:${(i * 37) % 100}%;animation-duration:${7 + (i * 13) % 9}s;animation-delay:-${(i * 7) % 11}s;transform:scale(${0.5 + (i % 4) * 0.25})"></i>`).join('')
+  + Array.from({ length: 7 }, (_, i) => // a few big, realistic flakes drifting and turning
+    `<b style="left:${(i * 53 + 11) % 100}%;--s:${22 + (i * 7) % 20}px;--t:${16 + (i * 5) % 9}s;--d:-${((i * 3.1) % 16).toFixed(1)}s;--sway:${i % 2 ? 26 : -26}px"></b>`).join('');
 
 { // one bulb at each sag of the wire, rebuilt only when the bulb count changes
   const top = document.querySelector('.top');
