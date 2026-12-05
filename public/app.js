@@ -118,7 +118,6 @@ function layout(screen) {
   show($('legendBar'), screen === 'play' || screen === 'empty');
   $('kids').classList.toggle('pick', screen === 'pick');
   if (screen !== 'play') { show($('form'), false); show($('dots').parentElement, false); $('winBox').innerHTML = ''; }
-  if (screen !== 'pick') stopChart();
   if (screen !== 'signin') { $('auth').dataset.mode = ''; $('auth').innerHTML = ''; }
 }
 
@@ -185,51 +184,27 @@ function renderGame(k) {
     : '<div class="empty">Your guesses will show up here, closest at the top.</div>';
 }
 
-/* ---------- progress chart (who's playing screen) ---------- */
-let chartRO = null;
-function stopChart() { if (chartRO) { chartRO.disconnect(); chartRO = null; } }
-
+/* ---------- who's getting closest (who's playing screen) ---------- */
 function renderChart() {
-  const allDays = pub.kids.flatMap(k => k.g.map(x => x.d)).sort();
-  const today = pub.today || dayKey(new Date());
-  const days = [];
-  for (const d = parseDay(allDays[0] || today); dayKey(d) <= today && days.length < 60; d.setDate(d.getDate() + 1)) days.push(dayKey(d));
+  const rows = pub.kids.map((k, i) => {
+    const best = k.g.length ? Math.min(...k.g.map(x => x.r)) : null;
+    return { k, col: KID_COLORS[i % KID_COLORS.length], best, n: k.g.length };
+  }).sort((a, b) => (b.k.won - a.k.won) || ((a.best ?? Infinity) - (b.best ?? Infinity)));
 
-  const lines = pub.kids.map((k, i) => {
-    let best = null;
-    const pts = days.map(day => { for (const x of k.g) if (x.d === day && (best === null || x.r < best)) best = x.r; return best; });
-    return { k, col: KID_COLORS[i % KID_COLORS.length], pts, best, n: k.g.length };
-  });
-
-  $('list').innerHTML = `<section class="prog"><h2>Who's getting closest?</h2><p>Each line is a child's best guess so far. Higher is closer, and the top is the Gift itself!</p>
-    <div class="fig" id="pfig"><svg id="psvg" role="img" aria-label="Each kid's closest guess by day"></svg></div>
-    <div class="plg">${lines.map(l => `<div><i style="background:${l.col}"></i>${esc(l.k.name || 'Player')}<span>${l.k.won ? '<b>Found it!</b>' : l.best ? `Best <b>#${l.best}</b> · ${plural(l.n, 'guess', 'guesses')}` : 'No guesses yet'}</span></div>`).join('')}</div></section>`;
-
-  const svg = $('psvg');
-  const draw = () => {
-    const W = svg.clientWidth, H = svg.clientHeight;
-    if (!W || !H) return;
-    const small = W < 520, L = small ? 44 : 56, R = 26, T = 18, B = 34, w = W - L - R, h = H - T - B;
-    const y = r => T + h * Math.log(r) / Math.log(MAXR);
-    const x = i => (days.length < 2 ? L + w / 2 : L + w * i / (days.length - 1));
-    const label = (tx, ty, text, anchor) => `<text x="${tx}" y="${ty}" text-anchor="${anchor}" font-size="12" fill="currentColor" opacity=".7">${text}</text>`;
-    let out = (small ? [1, 50, 1000] : [1, 10, 100, 1000, MAXR]).map(r =>
-      `<line x1="${L}" x2="${L + w}" y1="${y(r)}" y2="${y(r)}" stroke="currentColor" opacity=".12"/>` + label(L - 8, y(r) + 4, r === 1 ? 'Gift' : '#' + r, 'end')).join('');
-    const step = Math.max(1, Math.ceil(days.length / (small ? 4 : 7)));
-    out += days.map((d, i) => (i % step && i !== days.length - 1) ? ''
-      : label(x(i), H - 10, esc(parseDay(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })), 'middle')).join('');
-    for (const l of lines) {
-      const path = l.pts.map((r, i) => (r === null ? '' : `${x(i).toFixed(1)} ${y(r).toFixed(1)}`)).filter(Boolean);
-      if (path.length > 1) out += `<path d="M${path.join('L')}" fill="none" stroke="${l.col}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>`;
-      const last = l.pts.at(-1);
-      if (last !== null && last !== undefined) out += `<circle cx="${x(days.length - 1)}" cy="${y(last)}" r="6" fill="${l.col}" stroke="var(--card)" stroke-width="2"/>`;
-    }
-    if (!allDays.length) out += `<text x="${L + w / 2}" y="${T + h / 2}" text-anchor="middle" font-size="15" fill="currentColor" opacity=".6">Lines appear after the first guesses</text>`;
-    svg.innerHTML = out;
-  };
-  stopChart();
-  chartRO = new ResizeObserver(draw);
-  chartRO.observe($('pfig'));
+  $('list').innerHTML = `<section class="prog"><h2>Who's getting closest?</h2><p>Each bar is a child's best guess so far. Longer is closer, and the end of the bar is the Gift itself!</p>
+    <div class="bars" role="list">${rows.map(({ k, col, best, n }) => {
+      const pct = k.won ? 100 : best ? Math.max(3, Math.round(100 * closeness(best))) : 0;
+      const label = k.won ? '<b>Found it!</b>' : best ? `Best <b>#${best}</b> · ${plural(n, 'guess', 'guesses')}` : 'No guesses yet';
+      return `<div class="bar-row${k.won ? ' won' : ''}" role="listitem">
+        <div class="bar-head"><div><i style="background:${col}"></i>${esc(k.name || 'Player')}</div><span>${label}</span></div>
+        <div class="bar-track"><div class="bar-fill" data-w="${pct}" style="background-color:${col}"></div>${pct ? '' : '<span class="bar-none">Make a guess to start your bar</span>'}<svg class="bar-gift" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="10" width="18" height="11" rx="2" fill="#c8102e"/><rect x="2" y="7" width="20" height="4" rx="1" fill="#e01a3a"/><rect x="10.5" y="7" width="3" height="14" fill="#f2c14e"/><path d="M12 7C9 2 5 4 7 6.5 8 7.5 12 7 12 7zM12 7c3-5 7-3 5-.5C16 7.5 12 7 12 7z" fill="#f2c14e"/></svg></div>
+      </div>`;
+    }).join('')}
+    <div class="bar-axis"><span>Cold</span><span>Warm</span><span>The Gift!</span></div></div></section>`;
+  // grow the bars in
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    for (const el of document.querySelectorAll('.bar-fill')) el.style.width = el.dataset.w + '%';
+  }));
 }
 
 /* ---------- family sign in / create a family ---------- */
