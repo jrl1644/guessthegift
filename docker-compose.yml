@@ -1,0 +1,38 @@
+services:
+  guess-the-gift:
+    build: .
+    container_name: guess-the-gift
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - TZ=${TZ:-America/Los_Angeles}   # decides when "today's guesses" reset
+      - PORT=${PORT:-8080}              # set PORT in .env to change it everywhere
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}"
+    volumes:
+      - gift-data:/app/data             # gifts, PINs and guesses live here
+
+  # Optional: share it on the internet with a Cloudflare Tunnel (no port forwarding).
+  # Set TUNNEL_TOKEN in .env, then run:  docker compose --profile tunnel up -d
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN:-}
+    depends_on:
+      - guess-the-gift
+
+  # Optional: run the scorer locally with Ollama instead of the Anthropic API.
+  # Set SCORER=ollama in .env, then run:  docker compose --profile ollama up -d
+  # and pull the model once:  docker compose exec ollama ollama pull llama3.1:8b
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    restart: unless-stopped
+    volumes:
+      - ./ollama:/root/.ollama
+
+volumes:
+  gift-data:

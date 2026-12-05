@@ -1,0 +1,5 @@
+.env
+data/
+ollama/
+node_modules/
+*.tmp
