@@ -426,7 +426,7 @@ function setup(msg) {
     try {
       const r = await call('POST', '/api/admin/test-scorer');
       out.classList.add(r.ok ? 'good' : 'bad');
-      out.textContent = r.ok ? `Working! ${r.scorer} scored a test guess as #${r.rank} in ${(r.ms / 1000).toFixed(1)}s.` : `Not working. ${r.scorer}\n${r.error}`;
+      out.textContent = (r.ok ? `Working! ${r.scorer} scored a test guess as #${r.rank} in ${(r.ms / 1000).toFixed(1)}s.` : `Not working. ${r.scorer}\n${r.error}`) + (r.key ? `\nUsing ${r.key}.` : '');
     } catch (err) { out.classList.add('bad'); out.textContent = err.error || 'Could not run the test.'; }
     $('tScore').disabled = false;
   };

@@ -185,10 +185,10 @@ const routes = {
     const t = Date.now();
     try {
       const r = await scorer.rate('scooter', 'bike');
-      return { ok: true, scorer: scorer.label(), rank: r.rank, ms: Date.now() - t };
+      return { ok: true, scorer: scorer.label(), key: scorer.keyHint(), rank: r.rank, ms: Date.now() - t };
     } catch (e) {
       console.error('scorer test failed:', e.message);
-      return { ok: false, scorer: scorer.label(), error: e.message, ms: Date.now() - t };
+      return { ok: false, scorer: scorer.label(), key: scorer.keyHint(), error: e.message, ms: Date.now() - t };
     }
   },
   'POST /api/admin/wipe': async ({ fam }) => { fam.kids = []; fam.perDay = 5; await store.save(); return adminView(fam); },
