@@ -1,6 +1,9 @@
 services:
   guess-the-gift:
-    build: .
+    # Published by GitHub Actions on every push. Redeploying always pulls the newest one.
+    # Pin a version instead of latest if you like, e.g. ghcr.io/jrl1644/guessthegift:2.0.0
+    image: ghcr.io/jrl1644/guessthegift:latest
+    pull_policy: always
     container_name: guess-the-gift
     restart: unless-stopped
     env_file: .env

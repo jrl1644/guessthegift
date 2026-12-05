@@ -9,8 +9,10 @@ The gifts and PINs stay on your server. The kids' browsers only ever see their o
 ```bash
 cp .env.example .env
 nano .env                       # set SIGNUP_CODE, pick a scorer and add its API key (see below)
-docker compose up -d --build
+docker compose up -d
 ```
+
+The image is built by GitHub Actions on every push and published to `ghcr.io/jrl1644/guessthegift`. The compose file uses `:latest` with `pull_policy: always`, so every redeploy (including from Arcane, Portainer or Dockge) runs the newest version. You only need `docker-compose.yml` and `.env` on the server. To build from source instead: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
 Open `http://<your-server>:8080` (or whatever `PORT` you set in `.env`), tap **Create a new family**, and enter a family name, a password, a grown-up PIN and your `SIGNUP_CODE`. Then add each kid with a name, a secret gift, and a PIN.
 
@@ -41,7 +43,7 @@ If you leave `SCORER` out, the first API key it finds decides. A small, cheap mo
 **Running Ollama in this stack:** set `SCORER=ollama`, then:
 
 ```bash
-docker compose --profile ollama up -d --build
+docker compose --profile ollama up -d
 docker compose exec ollama ollama pull llama3.1:8b
 ```
 
@@ -66,7 +68,8 @@ Nothing is visible without a family sign-in. After 5 wrong passwords or PINs in 
 | Task | Command |
 |---|---|
 | Logs | `docker compose logs -f guess-the-gift` |
-| Update after editing files | `docker compose up -d --build` |
+| Update to the newest version | `docker compose pull && docker compose up -d` (or just redeploy) |
+| Build from your own edits | `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build` |
 | Back up the game | `docker compose cp guess-the-gift:/app/data/state.json ./state-backup.json` |
 | Restore a backup | `docker compose cp ./state-backup.json guess-the-gift:/app/data/state.json && docker compose restart guess-the-gift` |
 | A family forgot its grown-up PIN | Add `RESET_ADMIN_PIN=<family name>` to `.env`, run `docker compose up -d`, have them pick a new PIN under ⚙ Grown-ups, then remove the line and run `docker compose up -d` again. |
@@ -83,4 +86,5 @@ Resets are in each family's grown-up screen: reset one kid, clear everyone's gue
 - `VERSION`: the version shown under the ? button
 - `server.js`: the whole backend (Node 20, no dependencies)
 - `public/index.html`: the game
-- `docker-compose.yml`, `Dockerfile`, `.env.example`
+- `docker-compose.yml`, `docker-compose.build.yml`, `Dockerfile`, `.env.example`
+- `.github/workflows/docker.yml`: builds and publishes the image
