@@ -34,11 +34,14 @@ Pick one in `.env` with `SCORER`, and fill in that option's lines (`.env.example
 | `SCORER` | Works with | You set |
 |---|---|---|
 | `anthropic` | Claude | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (default `claude-haiku-5-5`) |
+| `grok` | Grok from xAI | `XAI_API_KEY`, `XAI_MODEL` (base URL defaults to `https://api.x.ai/v1`) |
 | `openai` | Any OpenAI-compatible API: OpenAI, OpenRouter, Groq, Mistral, DeepSeek, Together, LM Studio, vLLM… | `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL` |
 | `gemini` | Google Gemini | `GEMINI_API_KEY`, `GEMINI_MODEL` |
 | `ollama` | A local model, free and private | `OLLAMA_URL`, `OLLAMA_MODEL` |
 
-If you leave `SCORER` out, the first API key it finds decides. A small, cheap model is plenty: a whole December of guessing for a few kids costs pennies on any of the paid APIs. The startup log (`docker compose logs guess-the-gift`) shows which scorer and model are in use, and scoring errors show up there too.
+If you leave `SCORER` out, the first API key it finds decides.
+
+**Checking it works:** open ⚙ Grown-ups and tap **Test the AI scorer**. It scores a test guess and shows the exact problem if something's wrong, such as a bad key, a wrong model name or a wrong URL. Missing settings are also listed as `WARNING` lines when the server starts. A small, cheap model is plenty: a whole December of guessing for a few kids costs pennies on any of the paid APIs. The startup log (`docker compose logs guess-the-gift`) shows which scorer and model are in use, and scoring errors show up there too.
 
 **Running Ollama in this stack:** set `SCORER=ollama`, then:
 

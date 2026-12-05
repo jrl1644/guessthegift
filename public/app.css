@@ -148,6 +148,11 @@ button:disabled{opacity:.5;cursor:default}
 .danger h3{margin:0 0 4px;font-size:17px}
 .danger p{margin:0 0 4px}
 .err{color:var(--cold);font-weight:800;min-height:1.4em}
+.test-out{margin-top:8px;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.test-out:empty{display:none}
+.test-out.good,.test-out.bad{padding:10px 12px;border-radius:10px;font-weight:700}
+.test-out.good{background:color-mix(in srgb,var(--hot) 18%,transparent)}
+.test-out.bad{background:color-mix(in srgb,var(--cold) 18%,transparent)}
 
 /* button styles */
 .pri{background:var(--berry);color:#fff}

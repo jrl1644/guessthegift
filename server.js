@@ -113,7 +113,7 @@ const routes = {
     try {
       let s;
       try { s = await score(k.gift, word); }
-      catch (e) { console.error('scoring failed:', e.message); fail(502, "The scorer isn't answering. Try again in a minute (it didn't count)."); }
+      catch (e) { console.error('scoring failed:', e.message); fail(502, "The guess checker isn't working right now (that guess didn't count). A grown-up can open ⚙ Grown-ups and tap Test the AI scorer to see why."); }
       if (!s.valid) return { result: { invalid: true, w: word }, kid: kidView(fam, k) };
       if (!store.familyExists(fam.id) || !fam.kids.includes(k)) fail(409, 'The game was changed. Reload the page.');
       k.g.push({ w: word, r: s.rank, d: today() });
@@ -180,6 +180,16 @@ const routes = {
     for (const k of list) { k.g = []; k.won = false; }
     await store.save();
     return adminView(fam);
+  },
+  'POST /api/admin/test-scorer': async () => {
+    const t = Date.now();
+    try {
+      const r = await scorer.rate('scooter', 'bike');
+      return { ok: true, scorer: scorer.label(), rank: r.rank, ms: Date.now() - t };
+    } catch (e) {
+      console.error('scorer test failed:', e.message);
+      return { ok: false, scorer: scorer.label(), error: e.message, ms: Date.now() - t };
+    }
   },
   'POST /api/admin/wipe': async ({ fam }) => { fam.kids = []; fam.perDay = 5; await store.save(); return adminView(fam); },
   'POST /api/admin/delete-family': async ({ req, res, fam, body }) => {
@@ -288,7 +298,14 @@ const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
   serveStatic(req, res, pathname);
 });
-server.listen(PORT, () => console.log(`Guess the Gift v${VERSION} on :${PORT} (scorer: ${scorer.label()}, sign-up: ${signupMode()}, families: ${store.families().length}, day ${today()})`));
+server.listen(PORT, () => {
+  console.log(`Guess the Gift v${VERSION} on :${PORT} (scorer: ${scorer.label()}, sign-up: ${signupMode()}, families: ${store.families().length}, day ${today()})`);
+  for (const p of scorer.configProblems()) console.warn(`WARNING: ${p}. Guesses can't be scored until this is fixed in .env.`);
+});
+
+// Log anything unexpected instead of crashing the game for everyone
+process.on('unhandledRejection', e => console.error('unhandled rejection:', e));
+process.on('uncaughtException', e => console.error('uncaught exception:', e));
 
 // Housekeeping every 10 minutes: forget expired sign-ins, unlocks and wrong-try counters
 setInterval(() => {

@@ -136,6 +136,16 @@ test('grown-up screen needs the PIN, and password changes sign out other devices
   assert.equal((await c.get('/api/public')).status, 200, 'this device stays signed in');
 });
 
+test('grown-ups can test the AI scorer', async () => {
+  const { c } = await makeFamily('The Testers', []);
+  const r = await c.post('/api/admin/test-scorer');
+  assert.equal(r.status, 200);
+  assert.equal(r.json.ok, true);
+  assert.match(r.json.scorer, /mock/);
+  c.lock();
+  assert.equal((await c.post('/api/admin/test-scorer')).status, 401, 'needs the grown-up PIN');
+});
+
 test('wrong passwords are paused after 5 tries', async () => {
   const c = client();
   for (let i = 0; i < 5; i++) await c.post('/api/family/login', { name: 'the garcias', password: 'nope' });

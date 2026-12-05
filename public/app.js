@@ -32,7 +32,10 @@ async function call(method, url, data) {
   let r;
   try { r = await fetch(url, { method, headers, body: data ? JSON.stringify(data) : undefined }); }
   catch { throw { error: "Can't reach the game server. Check the connection." }; }
-  const j = await r.json().catch(() => ({}));
+  const j = await r.json().catch(() => null);
+  if (j === null) {   // not from the game: usually a proxy or tunnel error page, or the server restarting
+    throw { status: r.status, error: `The game server didn't answer properly (error ${r.status}). Try again in a minute. If it keeps happening, check the server logs.` };
+  }
   if (!r.ok) {
     if (j.needLogin && !url.startsWith('/api/family/')) signedOut(j);
     throw Object.assign({ status: r.status }, j);
@@ -379,6 +382,8 @@ function setup(msg) {
     <label for="per">Guesses per day</label><select id="per">${[1, 2, 3, 4, 5, 6, 8, 10, 15].map(n => `<option${n === admin.perDay ? ' selected' : ''}>${n}</option>`).join('')}</select>
     <div class="err" id="pe">${esc(msg || '')}</div>
     ${actions(btn('pSave', 'pri', 'Save'), btn('pX', 'sec', 'Close'), btn('lock', 'sec', 'Lock'))}
+    <div class="danger"><h3>AI scorer</h3><p>Check that guesses can be scored. Shows the exact problem if not.</p>
+      ${actions(btn('tScore', 'sec', 'Test the AI scorer'))}<div id="tOut" class="test-out" role="status"></div></div>
     <div class="danger"><h3>Family account</h3><p>Signed in as <b>${esc(admin.family)}</b> (sign-in name: ${esc(admin.familyLogin)}).</p>
       ${actions(btn('fOut', 'sec', 'Sign out of this device'), btn('fPw', 'sec', 'Change family password'))}</div>
     <div class="danger"><h3>Grown-up PIN</h3>
@@ -415,6 +420,16 @@ function setup(msg) {
     () => resetGuesses({}, "Everyone's guesses were cleared.")); };
   $('rWipe').onclick = () => confirmDialog('Start over from scratch?', 'This removes every kid, gift and guess in your family. Your family sign-in and grown-up PIN stay. It cannot be undone.', 'Yes, erase everything',
     async () => { admin = await call('POST', '/api/admin/wipe'); me = null; setup('Everything was erased. Add your kids again.'); });
+  $('tScore').onclick = async () => {
+    const out = $('tOut');
+    $('tScore').disabled = true; out.className = 'test-out'; out.textContent = 'Asking the AI to score a test guess…';
+    try {
+      const r = await call('POST', '/api/admin/test-scorer');
+      out.classList.add(r.ok ? 'good' : 'bad');
+      out.textContent = r.ok ? `Working! ${r.scorer} scored a test guess as #${r.rank} in ${(r.ms / 1000).toFixed(1)}s.` : `Not working. ${r.scorer}\n${r.error}`;
+    } catch (err) { out.classList.add('bad'); out.textContent = err.error || 'Could not run the test.'; }
+    $('tScore').disabled = false;
+  };
   $('pinBtn').onclick = async () => {
     keep();
     try { await call('POST', '/api/admin/pin', { pin: $('newPin').value.trim() }); setup('Grown-up PIN changed.'); }
