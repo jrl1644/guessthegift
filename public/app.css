@@ -26,9 +26,16 @@ button:disabled{opacity:.5;cursor:default}
 .top{position:relative;overflow:hidden;color:#fff;background:var(--pine) url(gifts.svg) 0 0/200px 200px;padding:38px max(5vw,34px) 96px}
 .top>:is(.bar,.count,.who,.kids,.stage,.auth,.guess,.meta,.msg){position:relative;max-width:760px;margin-inline:auto}
 .bar h1{font-size:clamp(32px,7vw,48px);padding-right:56px}
-.count{margin-top:4px;color:var(--mint);font-weight:700}
-.count b,.fam{color:var(--gold)}
-.fam{font-weight:900}
+.fam{color:var(--gold);font-weight:900;font-size:18px}
+/* countdown as a tear-off calendar page */
+.count{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.cal{position:relative;width:86px;margin:14px 0 6px 4px;text-align:center;color:#14231d;background:#fff;border-radius:8px;transform:rotate(-3deg);box-shadow:0 1px 0 #e9e4da,0 3px 0 #f6f2ea,0 4px 0 #e2dccf,0 7px 14px rgba(0,0,0,.35)}
+.cal::before,.cal::after{content:"";position:absolute;top:-7px;width:8px;height:14px;border-radius:4px;background:linear-gradient(#f6d77a,#b7861d);box-shadow:0 1px 2px rgba(0,0,0,.4)}
+.cal::before{left:20px}.cal::after{right:20px}
+.cal-top{background:var(--berry);color:#fff;border-radius:8px 8px 0 0;padding:6px 4px 3px;font-size:11px;font-weight:900;letter-spacing:.04em;line-height:1.2}
+.cal-num{font:900 42px/1 Nunito,system-ui,sans-serif;padding:4px 0 0;color:var(--pine);font-variant-numeric:tabular-nums}
+.cal-sub{font-size:12px;font-weight:800;color:#5d6f66;padding:0 4px 7px}
+.cal-note{color:var(--mint);font-weight:700}
 
 /* snow + string lights */
 .snow,.lights{position:absolute;pointer-events:none}

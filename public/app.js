@@ -92,11 +92,16 @@ function daysLeft() {
   return Math.round((new Date(t.getFullYear(), 11, 25) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
 }
 
+// The countdown is drawn as a tear-off calendar page
+function calendar(dl) {
+  const page = (top, num, sub, label) => `<div class="cal" role="img" aria-label="${label}"><div class="cal-top">${top}</div><div class="cal-num">${num}</div><div class="cal-sub">${sub}</div></div>`;
+  if (dl > 0) return page('Christmas in', dl, dl === 1 ? 'sleep' : 'sleeps', `${dl} ${dl === 1 ? 'sleep' : 'sleeps'} until Christmas`);
+  if (dl === 0) return page('December', 25, 'Merry Christmas!', 'Merry Christmas! Time to open presents!') + '<span class="cal-note">Time to open presents!</span>';
+  return '<span class="cal-note">Christmas is over. See you next year!</span>';
+}
+
 function countdown() {
-  const dl = daysLeft();
-  const when = dl > 0 ? `<b>${dl}</b> ${dl === 1 ? 'sleep' : 'sleeps'} until Christmas`
-    : dl === 0 ? '<b>Merry Christmas!</b> Time to open presents!' : 'Christmas is over. See you next year!';
-  return (pub.family ? `<span class="fam">${esc(pub.family)}</span> · ` : '') + when;
+  return calendar(daysLeft()) + (pub.family ? `<span class="fam">${esc(pub.family)}</span>` : '');
 }
 
 // Which banner parts each screen shows
@@ -191,7 +196,7 @@ function renderChart() {
     return { k, col: KID_COLORS[i % KID_COLORS.length], pts, best, n: k.g.length };
   });
 
-  $('list').innerHTML = `<section class="prog"><h2>Who's getting closest?</h2><p>Each line is a kid's best guess so far. Higher is closer, and the top is the gift itself.</p>
+  $('list').innerHTML = `<section class="prog"><h2>Who's getting closest?</h2><p>Each line is a child's best guess so far. Higher is closer, and the top is the Gift itself!</p>
     <div class="fig" id="pfig"><svg id="psvg" role="img" aria-label="Each kid's closest guess by day"></svg></div>
     <div class="plg">${lines.map(l => `<div><i style="background:${l.col}"></i>${esc(l.k.name || 'Player')}<span>${l.k.won ? '<b>Found it!</b>' : l.best ? `Best <b>#${l.best}</b> · ${plural(l.n, 'guess', 'guesses')}` : 'No guesses yet'}</span></div>`).join('')}</div></section>`;
 
