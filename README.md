@@ -101,9 +101,10 @@ Installing needs HTTPS (a Cloudflare Tunnel or reverse proxy, see above), except
 
 Each family can get a push notification once a day, such as *"Ava and Leo still have guesses today. 12 sleeps until Christmas!"*
 
-- **Turn it on:** ⚙ Grown-ups → **Daily reminder** → pick a time → **Turn on for this device**. Do this on each phone or tablet that should get them. **Send a test** checks it works.
+- **Automatic on every installed device:** no setup needed. In the installed app, the first tap (a kid tapping their name, say) shows the browser's *Allow notifications?* question. One tap on **Allow** and that device gets reminders from then on. Browsers only let a page ask from a tap, so this is as automatic as it can be. A plain browser tab doesn't get them.
+- **Grown-ups:** ⚙ Grown-ups → **Daily reminder** sets the family's reminder time (default 4:00 PM), sends a test to this device, or turns reminders off for one device (and back on). Signing a device out of the family stops its reminders too.
 - **Only when it's useful:** nothing is sent once every kid has used their guesses or found their gift. On Christmas morning it says it's time to see the presents, and then reminders stop.
-- **iPhone and iPad:** reminders work in the **installed app** (iOS 16.4 or newer). Install it with the **Install app** button, open it from the home screen, then turn reminders on there.
+- **iPhone and iPad:** reminders need the **installed app** (iOS 16.4 or newer). Install it with the **Install app** button and open it from the home screen.
 - **Times** use the server's `TZ`. If the server restarts around reminder time, the reminder still goes out within 2 hours.
 - **Push keys** are created on first start and stored in `state.json`. Optionally set `PUSH_CONTACT` to a `mailto:` address or website so push services can reach you. Reminders need HTTPS, like installing does.
 

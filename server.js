@@ -30,6 +30,7 @@ const usedToday = k => k.g.filter(x => x.d === today()).length;
 const publicKid = k => ({ id: k.id, name: k.name, won: !!k.won, g: k.g.map(({ r, d }) => ({ r, d })) });
 const kidView = (f, k) => ({ id: k.id, name: k.name, won: !!k.won, g: k.g, usedToday: usedToday(k), perDay: f.perDay, gift: k.won || isChristmasOrLater() ? k.gift : null });
 const pushOf = f => (f.push ||= { at: '', last: '', subs: [] });
+const pushView = f => ({ remindAt: pushOf(f).at, remindDevices: pushOf(f).subs.length });
 const adminView = f => ({ remindAt: pushOf(f).at, remindDevices: pushOf(f).subs.length, family: f.display, familyLogin: f.name, perDay: f.perDay, kids: f.kids.map(k => ({ id: k.id, name: k.name, gift: k.gift, pin: k.pin, count: k.g.length, won: !!k.won })) });
 
 class HttpError extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
@@ -125,7 +126,28 @@ const routes = {
     } finally { scoringKids.delete(k.id); }
   },
 
+  /* daily reminders: every installed device of the family signs itself up */
   'GET /api/push/key': () => ({ publicKey: push.publicKey() }),
+  'POST /api/push/subscribe': async ({ fam, body }) => {
+    const endpoint = String(body.endpoint || ''), p256dh = String(body.keys?.p256dh || ''), auth = String(body.keys?.auth || '');
+    if (!push.allowedEndpoint(endpoint)) fail(400, "This browser's notification service isn't supported.");
+    const broken = () => fail(400, 'That notification subscription looks broken. Try turning reminders on again.');
+    if (Buffer.from(p256dh, 'base64url').length !== 65 || Buffer.from(auth, 'base64url').length !== 16) broken();
+    try { const e = crypto.createECDH('prime256v1'); e.generateKeys(); e.computeSecret(Buffer.from(p256dh, 'base64url')); } catch { broken(); }   // must be a real P-256 key
+    for (const f of store.families()) if (f.push) f.push.subs = f.push.subs.filter(s => s.endpoint !== endpoint);   // a device belongs to one family
+    const p = pushOf(fam);
+    if (p.subs.length >= 20) fail(400, 'This family already has 20 devices with reminders. Turn one off first.');
+    p.subs.push({ endpoint, p256dh, auth, added: new Date().toISOString() });
+    if (!p.at) p.at = '16:00';
+    await store.save();
+    return pushView(fam);
+  },
+  'POST /api/push/unsubscribe': async ({ fam, body }) => {
+    const p = pushOf(fam);
+    p.subs = p.subs.filter(s => s.endpoint !== String(body.endpoint || ''));
+    await store.save();
+    return pushView(fam);
+  },
 
   /* grown-up unlock */
   'POST /api/admin/init': async ({ fam, body }) => {
@@ -195,27 +217,7 @@ const routes = {
       return { ok: false, scorer: scorer.label(), key: scorer.keyHint(), error: e.message, ms: Date.now() - t };
     }
   },
-  /* daily reminders: one subscription per device, one time per family */
-  'POST /api/admin/push/subscribe': async ({ fam, body }) => {
-    const endpoint = String(body.endpoint || ''), p256dh = String(body.keys?.p256dh || ''), auth = String(body.keys?.auth || '');
-    if (!push.allowedEndpoint(endpoint)) fail(400, "This browser's notification service isn't supported.");
-    const broken = () => fail(400, 'That notification subscription looks broken. Try turning reminders on again.');
-    if (Buffer.from(p256dh, 'base64url').length !== 65 || Buffer.from(auth, 'base64url').length !== 16) broken();
-    try { const e = crypto.createECDH('prime256v1'); e.generateKeys(); e.computeSecret(Buffer.from(p256dh, 'base64url')); } catch { broken(); }   // must be a real P-256 key
-    for (const f of store.families()) if (f.push) f.push.subs = f.push.subs.filter(s => s.endpoint !== endpoint);   // a device belongs to one family
-    const p = pushOf(fam);
-    if (p.subs.length >= 20) fail(400, 'This family already has 20 devices with reminders. Turn one off first.');
-    p.subs.push({ endpoint, p256dh, auth, added: new Date().toISOString() });
-    if (!p.at) p.at = '16:00';
-    await store.save();
-    return adminView(fam);
-  },
-  'POST /api/admin/push/unsubscribe': async ({ fam, body }) => {
-    const p = pushOf(fam);
-    p.subs = p.subs.filter(s => s.endpoint !== String(body.endpoint || ''));
-    await store.save();
-    return adminView(fam);
-  },
+  /* daily reminders: grown-ups choose the time and can send a test */
   'POST /api/admin/push/time': async ({ fam, body }) => {
     const at = String(body.at || '');
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) fail(400, 'Pick a time like 16:00.');

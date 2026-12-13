@@ -56,6 +56,7 @@ async function refresh(force = false) {
     $('verTxt').textContent = `Version ${next.version || 'unknown'}`;
     pub = next;
     if (!busy && !dialogOpen()) render(force);
+    autoReminders();
   } catch (e) {
     if (e.needLogin) $('verTxt').textContent = `Version ${e.version || 'unknown'}`;
     else $('msg').textContent = e.error || 'Could not load the game.';
@@ -439,7 +440,7 @@ function setup(msg) {
     try { await call('POST', '/api/admin/pin', { pin: $('newPin').value.trim() }); setup('Grown-up PIN changed.'); }
     catch (err) { $('pe').textContent = err.error || 'Try again.'; }
   };
-  $('fOut').onclick = async () => { try { await call('POST', '/api/family/logout'); } catch { /* signing out anyway */ } signedOut({ signup: pub.signup }); refresh(true); };
+  $('fOut').onclick = async () => { try { await stopReminders(); } catch { /* fine */ } try { await call('POST', '/api/family/logout'); } catch { /* signing out anyway */ } signedOut({ signup: pub.signup }); refresh(true); };
   $('fPw').onclick = () => { keep(); formDialog('Change family password', 'Other devices will be signed out and need the new password.',
     [{ id: 'cpO', label: 'Current password', auto: 'current-password' }, { id: 'cpN', label: 'New password', auto: 'new-password', hint: 'At least 6 characters' }],
     'Change password', 'pri', async v => { await call('POST', '/api/admin/password', { current: v.cpO, password: v.cpN }); setup('Family password changed.'); }); };
@@ -541,50 +542,84 @@ async function deviceSubscription() {
   try { return await (await navigator.serviceWorker.ready).pushManager.getSubscription(); } catch { return null; }
 }
 
+/* Automatic sign-up: every device where the game is installed gets reminders.
+   Browsers only let a page ask for notifications from a tap, so the first tap in the installed
+   app asks; once allowed, the device signs itself up silently every time the app opens. */
+const OPT_OUT = 'gtg-reminders-off';
+const optedOut = () => { try { return localStorage.getItem(OPT_OUT) === '1'; } catch { return false; } };
+const setOptOut = on => { try { on ? localStorage.setItem(OPT_OUT, '1') : localStorage.removeItem(OPT_OUT); } catch { /* private mode */ } };
+const remindable = () => canPush() && runningAsApp() && !pub.needLogin && !pub.loading && !optedOut();
+let signedUpEndpoint = '', askedThisLaunch = false;
+
+async function signUpForReminders() {
+  if (!remindable() || Notification.permission !== 'granted') return null;
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && sub.endpoint === signedUpEndpoint) return sub;      // already done this launch
+  const { publicKey } = await call('GET', '/api/push/key');
+  // a subscription made with old server keys can't be used: replace it
+  if (sub && sub.options?.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== publicKey) { await sub.unsubscribe(); sub = null; }
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
+  await call('POST', '/api/push/subscribe', sub.toJSON());
+  signedUpEndpoint = sub.endpoint;
+  return sub;
+}
+const autoReminders = () => signUpForReminders().catch(() => { /* try again next launch */ });
+
+// The first tap in the installed app asks for permission (once per launch, until answered)
+document.addEventListener('click', () => {
+  if (askedThisLaunch || !remindable() || Notification.permission !== 'default') return;
+  askedThisLaunch = true;
+  Notification.requestPermission().then(p => { if (p === 'granted') autoReminders(); });   // called straight from the tap, as iPhone requires
+}, true);
+
+async function stopReminders() {
+  const sub = await deviceSubscription();
+  if (sub) { try { await call('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint }); } catch { /* already gone */ } await sub.unsubscribe(); }
+  signedUpEndpoint = '';
+}
+
+/* Grown-up screen: time, a test, and turning one device off */
 async function setupReminders() {
   const info = $('rInfo'), out = $('rOut');
   const say = (text, cls = '') => { out.className = 'test-out' + (cls ? ' ' + cls : ''); out.textContent = text; };
-  const others = n => (n ? ` Reminders are on for ${plural(n, 'device', 'devices')} in your family.` : '');
-  if (!canPush()) {
-    info.textContent = isIOS && !runningAsApp()
-      ? 'On iPhone and iPad, reminders work in the installed app. Tap Install app on the banner, open Guess the Gift from your home screen, then turn reminders on there.'
-      : "This browser can't show reminders. Try the installed app, or Chrome, Edge, Firefox or Safari." + others(admin.remindDevices);
-    return;
-  }
-  if (Notification.permission === 'denied') {
-    info.textContent = 'Notifications are blocked for this game. Allow them in your device or browser settings, then come back here.';
-    return;
-  }
-  const sub = await deviceSubscription();
-  if (!$('rCtl')) return;                                   // the screen changed while we checked
-  const on = !!sub;
-  info.textContent = (on ? 'On for this device. ' : 'Get a nudge each day there are guesses left. ') + 'Nothing is sent once everyone has used their guesses.' + others(admin.remindDevices);
-  show($('rCtl'), true); show($('rOn'), !on); show($('rOff'), on); show($('rTest'), on);
+  const devices = n => (n ? `Reminders are on for ${plural(n, 'device', 'devices')} in your family.` : 'No devices have reminders yet.');
+  const intro = 'Every device where the game is installed gets a reminder each day there are guesses left. ';
+  show($('rCtl'), true);
+  show($('rOn'), false); show($('rOff'), false); show($('rTest'), false);
 
   $('rAt').onchange = async () => {
-    try { const r = await call('POST', '/api/admin/push/time', { at: $('rAt').value }); admin.remindAt = r.remindAt; say('Reminder time saved.', 'good'); }
+    try { const r = await call('POST', '/api/admin/push/time', { at: $('rAt').value }); admin.remindAt = r.remindAt; say('Reminder time saved for the whole family.', 'good'); }
     catch (err) { say(err.error || 'Could not save the time.', 'bad'); }
   };
+
+  if (!canPush()) {
+    info.textContent = intro + (isIOS ? 'On iPhone and iPad, install it with the Install app button and open it from the home screen. ' : '') + devices(admin.remindDevices);
+    return;
+  }
+  if (!runningAsApp()) { info.textContent = intro + 'This browser tab isn’t the installed app, so it won’t get them. ' + devices(admin.remindDevices); return; }
+  if (Notification.permission === 'denied') { info.textContent = 'Notifications are blocked on this device. Allow them for Guess the Gift in your device settings to get reminders. ' + devices(admin.remindDevices); return; }
+
+  const sub = await deviceSubscription();
+  if (!$('rCtl')) return;                                   // the screen changed while we checked
+  const on = !!sub && !optedOut();
+  info.textContent = intro + (on ? 'This device is getting them. ' : optedOut() ? 'They are turned off on this device. ' : 'This device will ask the first time someone taps. ') + devices(admin.remindDevices);
+  show($('rOn'), optedOut()); show($('rOff'), on); show($('rTest'), on);
+  $('rOn').textContent = 'Turn back on for this device';
+
   $('rOn').onclick = async () => {
-    $('rOn').disabled = true;
+    setOptOut(false);
     try {
-      // ask first, straight from the tap (iPhone requires that)
-      if (await Notification.requestPermission() !== 'granted') { say("Notifications weren't allowed, so reminders can't be sent. You can allow them in settings.", 'bad'); $('rOn').disabled = false; return; }
-      const { publicKey } = await call('GET', '/api/push/key');
-      const reg = await navigator.serviceWorker.ready;
-      let s = await reg.pushManager.getSubscription();
-      if (s) await s.unsubscribe();                          // start fresh in case the server's keys changed
-      s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
-      let r = await call('POST', '/api/admin/push/subscribe', s.toJSON());
-      if ($('rAt').value !== r.remindAt) r = await call('POST', '/api/admin/push/time', { at: $('rAt').value });
-      Object.assign(admin, { remindAt: r.remindAt, remindDevices: r.remindDevices });
-      await setupReminders(); say(`Reminders are on. Look for one at ${$('rAt').selectedOptions[0].textContent} on days with guesses left.`, 'good');
-    } catch (err) { say(err.error || err.message || 'Could not turn reminders on.', 'bad'); $('rOn').disabled = false; }
+      if (Notification.permission === 'default' && await Notification.requestPermission() !== 'granted') { say("Notifications weren't allowed, so reminders can't be sent.", 'bad'); return; }
+      await signUpForReminders();
+      { const r = await call('GET', '/api/admin/state'); admin.remindAt = r.remindAt; admin.remindDevices = r.remindDevices; }
+      await setupReminders(); say('Reminders are back on for this device.', 'good');
+    } catch (err) { say(err.error || err.message || 'Could not turn reminders on.', 'bad'); }
   };
   $('rOff').onclick = async () => {
     try {
-      const s = await deviceSubscription();
-      if (s) { const r = await call('POST', '/api/admin/push/unsubscribe', { endpoint: s.endpoint }); admin.remindDevices = r.remindDevices; await s.unsubscribe(); }
+      setOptOut(true); await stopReminders();
+      { const r = await call('GET', '/api/admin/state'); admin.remindAt = r.remindAt; admin.remindDevices = r.remindDevices; }
       await setupReminders(); say('Reminders are off for this device.', 'good');
     } catch (err) { say(err.error || 'Could not turn reminders off.', 'bad'); }
   };

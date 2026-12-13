@@ -123,7 +123,7 @@ test('a device can turn reminders on, get a test, and the message decrypts', asy
   const { c } = await family('The Pushers', [{ name: 'Ava', gift: 'scooter', pin: '111' }]);
   assert.equal((await c.get('/api/push/key')).json.publicKey.length, 87);
   devices.phone = device('phone');
-  const r = await c.post('/api/admin/push/subscribe', devices.phone.sub);
+  const r = await c.post('/api/push/subscribe', devices.phone.sub);
   assert.equal(r.status, 200);
   assert.equal(r.json.remindDevices, 1);
   assert.equal(r.json.remindAt, '16:00', 'sensible default time');
@@ -134,12 +134,26 @@ test('a device can turn reminders on, get a test, and the message decrypts', asy
   assert.match(got.message.body, /working/);
 });
 
+test('any signed-in device of the family can sign itself up, without the grown-up PIN', async () => {
+  const { c } = await family('The Autos', [{ name: 'Zoe', gift: 'kite', pin: '555' }]);
+  const kidDevice = client();
+  assert.equal((await kidDevice.post('/api/family/login', { name: 'the autos', password: 'password1' })).status, 200);
+  devices.kidpad = device('kidpad');
+  const r = await kidDevice.post('/api/push/subscribe', devices.kidpad.sub);
+  assert.equal(r.status, 200);
+  assert.deepEqual(Object.keys(r.json).sort(), ['remindAt', 'remindDevices'], 'no gifts or PINs in the reply');
+  assert.equal((await c.get('/api/admin/state')).json.remindDevices, 1);
+  assert.equal((await client().post('/api/push/subscribe', devices.kidpad.sub)).status, 401, 'needs a family sign-in');
+  assert.equal((await kidDevice.post('/api/admin/push/time', { at: '09:00' })).status, 401, 'only grown-ups change the time');
+  assert.equal((await kidDevice.post('/api/push/unsubscribe', { endpoint: devices.kidpad.sub.endpoint })).json.remindDevices, 0);
+});
+
 test('broken or foreign subscriptions are refused', async () => {
   const { c } = await family('The Refusers', []);
-  assert.equal((await c.post('/api/admin/push/subscribe', { endpoint: 'ftp://x/y', keys: devices.phone.sub.keys })).status, 400);
-  assert.equal((await c.post('/api/admin/push/subscribe', { endpoint: devices.phone.sub.endpoint, keys: { p256dh: 'abc', auth: 'def' } })).status, 400);
+  assert.equal((await c.post('/api/push/subscribe', { endpoint: 'ftp://x/y', keys: devices.phone.sub.keys })).status, 400);
+  assert.equal((await c.post('/api/push/subscribe', { endpoint: devices.phone.sub.endpoint, keys: { p256dh: 'abc', auth: 'def' } })).status, 400);
   const notOnCurve = Buffer.concat([Buffer.from([4]), crypto.randomBytes(64)]).toString('base64url');
-  assert.equal((await c.post('/api/admin/push/subscribe', { endpoint: devices.phone.sub.endpoint, keys: { p256dh: notOnCurve, auth: devices.phone.sub.keys.auth } })).status, 400, 'key must be a real P-256 point');
+  assert.equal((await c.post('/api/push/subscribe', { endpoint: devices.phone.sub.endpoint, keys: { p256dh: notOnCurve, auth: devices.phone.sub.keys.auth } })).status, 400, 'key must be a real P-256 point');
   assert.equal((await c.post('/api/admin/push/time', { at: '25:00' })).status, 400);
   assert.equal((await client().post('/api/admin/push/test', {})).status, 401, 'needs a family and the grown-up PIN');
 });
@@ -147,7 +161,7 @@ test('broken or foreign subscriptions are refused', async () => {
 test('the daily reminder names the kids who still have guesses', { skip: isXmas() && 'only before Christmas' }, async () => {
   const { c } = await family('The Dailies', [{ name: 'Ava', gift: 'scooter', pin: '111' }, { name: 'Leo', gift: 'lego', pin: '222' }]);
   devices.tablet = device('tablet');
-  await c.post('/api/admin/push/subscribe', devices.tablet.sub);
+  await c.post('/api/push/subscribe', devices.tablet.sub);
   await c.post('/api/admin/push/time', { at: nowHHMM() });
   assert.ok(await waitFor(() => inbox.some(m => m.device === 'tablet')), 'reminder arrives at the chosen time');
   const msg = inbox.find(m => m.device === 'tablet').message;
@@ -160,7 +174,7 @@ test('no reminder when every kid has used today\'s guesses', { skip: isXmas() &&
   const { c, kids } = await family('The Finishers', [{ name: 'Mia', gift: 'paint set', pin: '333' }], 1);
   await c.post(`/api/kid/${kids[0].id}/guess`, { pin: '333', word: 'brush' });
   devices.laptop = device('laptop');
-  await c.post('/api/admin/push/subscribe', devices.laptop.sub);
+  await c.post('/api/push/subscribe', devices.laptop.sub);
   await c.post('/api/admin/push/time', { at: nowHHMM() });
   assert.equal(await waitFor(() => inbox.some(m => m.device === 'laptop'), 1500), false);
 });
@@ -168,7 +182,7 @@ test('no reminder when every kid has used today\'s guesses', { skip: isXmas() &&
 test('devices that unsubscribed in the browser are forgotten', async () => {
   const { c } = await family('The Leavers', [{ name: 'Sam', gift: 'drum', pin: '444' }]);
   devices.gone = device('gone');
-  assert.equal((await c.post('/api/admin/push/subscribe', devices.gone.sub)).json.remindDevices, 1);
+  assert.equal((await c.post('/api/push/subscribe', devices.gone.sub)).json.remindDevices, 1);
   await c.post('/api/admin/push/test', {});
   assert.equal((await c.get('/api/admin/state')).json.remindDevices, 0);
 });
