@@ -380,6 +380,11 @@ function setup(msg) {
     <label for="per">Guesses per day</label><select id="per">${[1, 2, 3, 4, 5, 6, 8, 10, 15].map(n => `<option${n === admin.perDay ? ' selected' : ''}>${n}</option>`).join('')}</select>
     <div class="err" id="pe">${esc(msg || '')}</div>
     ${actions(btn('pSave', 'pri', 'Save'), btn('pX', 'sec', 'Close'), btn('lock', 'sec', 'Lock'))}
+    <div class="danger"><h3>Daily reminder</h3><p id="rInfo">Checking this device…</p>
+      <div id="rCtl" class="hide">
+        <label for="rAt">Remind at</label><select id="rAt">${reminderTimes(admin.remindAt || '16:00')}</select>
+        ${actions(btn('rOn', 'pri', 'Turn on for this device'), btn('rOff', 'sec hide', 'Turn off for this device'), btn('rTest', 'sec hide', 'Send a test'))}
+      </div><div id="rOut" class="test-out" role="status"></div></div>
     <div class="danger"><h3>AI scorer</h3><p>Check that guesses can be scored. Shows the exact problem if not.</p>
       ${actions(btn('tScore', 'sec', 'Test the AI scorer'))}<div id="tOut" class="test-out" role="status"></div></div>
     <div class="danger"><h3>Family account</h3><p>Signed in as <b>${esc(admin.family)}</b> (sign-in name: ${esc(admin.familyLogin)}).</p>
@@ -428,6 +433,7 @@ function setup(msg) {
     } catch (err) { out.classList.add('bad'); out.textContent = err.error || 'Could not run the test.'; }
     $('tScore').disabled = false;
   };
+  setupReminders();
   $('pinBtn').onclick = async () => {
     keep();
     try { await call('POST', '/api/admin/pin', { pin: $('newPin').value.trim() }); setup('Grown-up PIN changed.'); }
@@ -516,6 +522,79 @@ updateInstall();
 
 // Offline support (also what lets browsers offer to install the game)
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* still works without it */ });
+
+/* ---------- daily reminders (grown-up screen) ---------- */
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const keyBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+
+function reminderTimes(selected) {
+  let html = '';
+  for (let m = 7 * 60; m <= 20 * 60; m += 30) {
+    const v = `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+    const label = new Date(2000, 0, 1, m / 60, m % 60).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    html += `<option value="${v}"${v === selected ? ' selected' : ''}>${label}</option>`;
+  }
+  return html;
+}
+
+async function deviceSubscription() {
+  try { return await (await navigator.serviceWorker.ready).pushManager.getSubscription(); } catch { return null; }
+}
+
+async function setupReminders() {
+  const info = $('rInfo'), out = $('rOut');
+  const say = (text, cls = '') => { out.className = 'test-out' + (cls ? ' ' + cls : ''); out.textContent = text; };
+  const others = n => (n ? ` Reminders are on for ${plural(n, 'device', 'devices')} in your family.` : '');
+  if (!canPush()) {
+    info.textContent = isIOS && !runningAsApp()
+      ? 'On iPhone and iPad, reminders work in the installed app. Tap Install app on the banner, open Guess the Gift from your home screen, then turn reminders on there.'
+      : "This browser can't show reminders. Try the installed app, or Chrome, Edge, Firefox or Safari." + others(admin.remindDevices);
+    return;
+  }
+  if (Notification.permission === 'denied') {
+    info.textContent = 'Notifications are blocked for this game. Allow them in your device or browser settings, then come back here.';
+    return;
+  }
+  const sub = await deviceSubscription();
+  if (!$('rCtl')) return;                                   // the screen changed while we checked
+  const on = !!sub;
+  info.textContent = (on ? 'On for this device. ' : 'Get a nudge each day there are guesses left. ') + 'Nothing is sent once everyone has used their guesses.' + others(admin.remindDevices);
+  show($('rCtl'), true); show($('rOn'), !on); show($('rOff'), on); show($('rTest'), on);
+
+  $('rAt').onchange = async () => {
+    try { const r = await call('POST', '/api/admin/push/time', { at: $('rAt').value }); admin.remindAt = r.remindAt; say('Reminder time saved.', 'good'); }
+    catch (err) { say(err.error || 'Could not save the time.', 'bad'); }
+  };
+  $('rOn').onclick = async () => {
+    $('rOn').disabled = true;
+    try {
+      // ask first, straight from the tap (iPhone requires that)
+      if (await Notification.requestPermission() !== 'granted') { say("Notifications weren't allowed, so reminders can't be sent. You can allow them in settings.", 'bad'); $('rOn').disabled = false; return; }
+      const { publicKey } = await call('GET', '/api/push/key');
+      const reg = await navigator.serviceWorker.ready;
+      let s = await reg.pushManager.getSubscription();
+      if (s) await s.unsubscribe();                          // start fresh in case the server's keys changed
+      s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
+      let r = await call('POST', '/api/admin/push/subscribe', s.toJSON());
+      if ($('rAt').value !== r.remindAt) r = await call('POST', '/api/admin/push/time', { at: $('rAt').value });
+      Object.assign(admin, { remindAt: r.remindAt, remindDevices: r.remindDevices });
+      await setupReminders(); say(`Reminders are on. Look for one at ${$('rAt').selectedOptions[0].textContent} on days with guesses left.`, 'good');
+    } catch (err) { say(err.error || err.message || 'Could not turn reminders on.', 'bad'); $('rOn').disabled = false; }
+  };
+  $('rOff').onclick = async () => {
+    try {
+      const s = await deviceSubscription();
+      if (s) { const r = await call('POST', '/api/admin/push/unsubscribe', { endpoint: s.endpoint }); admin.remindDevices = r.remindDevices; await s.unsubscribe(); }
+      await setupReminders(); say('Reminders are off for this device.', 'good');
+    } catch (err) { say(err.error || 'Could not turn reminders off.', 'bad'); }
+  };
+  $('rTest').onclick = async () => {
+    $('rTest').disabled = true;
+    try { const s = await deviceSubscription(); await call('POST', '/api/admin/push/test', { endpoint: s?.endpoint }); say('Sent! It should pop up in a few seconds.', 'good'); }
+    catch (err) { say(err.error || 'Could not send a test.', 'bad'); }
+    $('rTest').disabled = false;
+  };
+}
 
 /* ---------- version popover ---------- */
 $('verBtn').addEventListener('click', e => {

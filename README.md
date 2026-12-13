@@ -97,6 +97,16 @@ The button hides itself once the game is installed. The installed app always run
 
 Installing needs HTTPS (a Cloudflare Tunnel or reverse proxy, see above), except on `localhost`.
 
+## Daily reminders
+
+Each family can get a push notification once a day, such as *"Ava and Leo still have guesses today. 12 sleeps until Christmas!"*
+
+- **Turn it on:** ⚙ Grown-ups → **Daily reminder** → pick a time → **Turn on for this device**. Do this on each phone or tablet that should get them. **Send a test** checks it works.
+- **Only when it's useful:** nothing is sent once every kid has used their guesses or found their gift. On Christmas morning it says it's time to see the presents, and then reminders stop.
+- **iPhone and iPad:** reminders work in the **installed app** (iOS 16.4 or newer). Install it with the **Install app** button, open it from the home screen, then turn reminders on there.
+- **Times** use the server's `TZ`. If the server restarts around reminder time, the reminder still goes out within 2 hours.
+- **Push keys** are created on first start and stored in `state.json`. Optionally set `PUSH_CONTACT` to a `mailto:` address or website so push services can reach you. Reminders need HTTPS, like installing does.
+
 ## Developing
 
 No dependencies, just Node 22 or newer.
@@ -111,8 +121,9 @@ npm test        # end-to-end API tests (also run by GitHub Actions before every 
 - `server.js`: HTTP server, routes and the API
 - `lib/store.js`: saved data (families, sessions, score cache) in `data/state.json`
 - `lib/scorer.js`: asks the AI model how close a guess is
+- `lib/push.js`: sends encrypted push notifications (no dependencies)
 - `public/`: the page (`index.html`, `app.css`, `app.js`), icons, banner art, `site.webmanifest`, `sw.js` (offline support) and `splash/` (iPhone/iPad launch screens)
-- `test/api.test.js`: end-to-end tests
+- `test/`: end-to-end tests, including a stand-in push service that decrypts reminders
 - `VERSION`: the version shown under the ? button
 - `docker-compose.yml`, `docker-compose.build.yml`, `Dockerfile`, `.env.example`
 - `.github/workflows/docker.yml`: tests, then builds and publishes the image

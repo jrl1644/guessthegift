@@ -8,6 +8,7 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 const store = require('./lib/store');
 const scorer = require('./lib/scorer');
+const push = require('./lib/push');
 
 const env = process.env;
 const PORT = +env.PORT || 8080;
@@ -28,7 +29,8 @@ const usedToday = k => k.g.filter(x => x.d === today()).length;
 
 const publicKid = k => ({ id: k.id, name: k.name, won: !!k.won, g: k.g.map(({ r, d }) => ({ r, d })) });
 const kidView = (f, k) => ({ id: k.id, name: k.name, won: !!k.won, g: k.g, usedToday: usedToday(k), perDay: f.perDay, gift: k.won || isChristmasOrLater() ? k.gift : null });
-const adminView = f => ({ family: f.display, familyLogin: f.name, perDay: f.perDay, kids: f.kids.map(k => ({ id: k.id, name: k.name, gift: k.gift, pin: k.pin, count: k.g.length, won: !!k.won })) });
+const pushOf = f => (f.push ||= { at: '', last: '', subs: [] });
+const adminView = f => ({ remindAt: pushOf(f).at, remindDevices: pushOf(f).subs.length, family: f.display, familyLogin: f.name, perDay: f.perDay, kids: f.kids.map(k => ({ id: k.id, name: k.name, gift: k.gift, pin: k.pin, count: k.g.length, won: !!k.won })) });
 
 class HttpError extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
 const fail = (status, msg, extra) => { throw new HttpError(status, msg, extra); };
@@ -123,6 +125,8 @@ const routes = {
     } finally { scoringKids.delete(k.id); }
   },
 
+  'GET /api/push/key': () => ({ publicKey: push.publicKey() }),
+
   /* grown-up unlock */
   'POST /api/admin/init': async ({ fam, body }) => {
     if (fam.adminPin) fail(409, 'Already set up. Use your PIN.');
@@ -190,6 +194,42 @@ const routes = {
       console.error('scorer test failed:', e.message);
       return { ok: false, scorer: scorer.label(), key: scorer.keyHint(), error: e.message, ms: Date.now() - t };
     }
+  },
+  /* daily reminders: one subscription per device, one time per family */
+  'POST /api/admin/push/subscribe': async ({ fam, body }) => {
+    const endpoint = String(body.endpoint || ''), p256dh = String(body.keys?.p256dh || ''), auth = String(body.keys?.auth || '');
+    if (!push.allowedEndpoint(endpoint)) fail(400, "This browser's notification service isn't supported.");
+    const broken = () => fail(400, 'That notification subscription looks broken. Try turning reminders on again.');
+    if (Buffer.from(p256dh, 'base64url').length !== 65 || Buffer.from(auth, 'base64url').length !== 16) broken();
+    try { const e = crypto.createECDH('prime256v1'); e.generateKeys(); e.computeSecret(Buffer.from(p256dh, 'base64url')); } catch { broken(); }   // must be a real P-256 key
+    for (const f of store.families()) if (f.push) f.push.subs = f.push.subs.filter(s => s.endpoint !== endpoint);   // a device belongs to one family
+    const p = pushOf(fam);
+    if (p.subs.length >= 20) fail(400, 'This family already has 20 devices with reminders. Turn one off first.');
+    p.subs.push({ endpoint, p256dh, auth, added: new Date().toISOString() });
+    if (!p.at) p.at = '16:00';
+    await store.save();
+    return adminView(fam);
+  },
+  'POST /api/admin/push/unsubscribe': async ({ fam, body }) => {
+    const p = pushOf(fam);
+    p.subs = p.subs.filter(s => s.endpoint !== String(body.endpoint || ''));
+    await store.save();
+    return adminView(fam);
+  },
+  'POST /api/admin/push/time': async ({ fam, body }) => {
+    const at = String(body.at || '');
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) fail(400, 'Pick a time like 16:00.');
+    const p = pushOf(fam);
+    if (p.at !== at && at > nowHHMM()) p.last = '';      // moving it later today still sends today
+    p.at = at; await store.save();
+    return adminView(fam);
+  },
+  'POST /api/admin/push/test': async ({ fam, body }) => {
+    const subs = pushOf(fam).subs.filter(s => !body.endpoint || s.endpoint === body.endpoint);
+    if (!subs.length) fail(400, 'Turn reminders on for this device first.');
+    const r = await notify(fam, subs, { title: 'Guess the Gift 🎁', body: 'Reminders are working! You will get one each day there are guesses left.', tag: 'test' });
+    if (!r.sent) fail(502, `Couldn't send the test: ${r.errors[0] || 'no devices answered'}`);
+    return { sent: r.sent };
   },
   'POST /api/admin/wipe': async ({ fam }) => { fam.kids = []; fam.perDay = 5; await store.save(); return adminView(fam); },
   'POST /api/admin/delete-family': async ({ req, res, fam, body }) => {
@@ -306,6 +346,52 @@ server.listen(PORT, () => {
 // Log anything unexpected instead of crashing the game for everyone
 process.on('unhandledRejection', e => console.error('unhandled rejection:', e));
 process.on('uncaughtException', e => console.error('uncaught exception:', e));
+
+/* ---------- daily reminders ---------- */
+const nowHHMM = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const minutes = hhmm => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
+const listNames = n => (n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n.at(-1));
+
+function reminderFor(fam) {
+  const d = today();
+  if (d.slice(5) === '12-25') return { title: 'Merry Christmas! 🎄', body: 'Open Guess the Gift to see what your presents are!', tag: 'daily' };
+  if (isChristmasOrLater()) return null;
+  const waiting = fam.kids.filter(k => !k.won && usedToday(k) < fam.perDay).map(k => k.name);
+  if (!waiting.length) return null;                     // everyone's done for today: no nagging
+  const [y] = d.split('-').map(Number);
+  const sleeps = Math.round((new Date(y, 11, 25) - new Date(d + 'T00:00')) / 864e5);
+  return {
+    title: 'Guess the Gift 🎁',
+    body: `${listNames(waiting)} ${waiting.length === 1 ? 'still has' : 'still have'} guesses today. ${sleeps} ${sleeps === 1 ? 'sleep' : 'sleeps'} until Christmas!`,
+    tag: 'daily',
+  };
+}
+
+// Send to some of a family's devices; forget devices whose browser has unsubscribed
+async function notify(fam, subs, message) {
+  const results = await Promise.all(subs.map(s => push.send(s, { ...message, url: '/' })));
+  const gone = new Set(subs.filter((s, i) => results[i].gone).map(s => s.endpoint));
+  if (gone.size) { pushOf(fam).subs = pushOf(fam).subs.filter(s => !gone.has(s.endpoint)); store.save(); }
+  const errors = results.filter(r => r.error).map(r => r.error);
+  if (errors.length) console.error(`reminders for "${fam.name}":`, errors.join('; '));
+  return { sent: results.filter(r => r.ok).length, errors };
+}
+
+// Every 30 s: send each family's reminder once a day, at or soon after its chosen time
+// (within 2 hours, so a restart around reminder time doesn't skip the day)
+async function remindTick() {
+  const now = minutes(nowHHMM()), d = today();
+  for (const fam of store.families()) {
+    const p = fam.push;
+    if (!p?.at || !p.subs.length || p.last === d) continue;
+    const late = now - minutes(p.at);
+    if (late < 0 || late > 120) continue;
+    p.last = d; store.save();
+    const msg = reminderFor(fam);
+    if (msg) notify(fam, p.subs, msg);
+  }
+}
+setInterval(() => remindTick().catch(e => console.error('reminder check failed:', e)), +env.REMIND_INTERVAL_MS || 30e3).unref();
 
 // Housekeeping every 10 minutes: forget expired sign-ins, unlocks and wrong-try counters
 setInterval(() => {

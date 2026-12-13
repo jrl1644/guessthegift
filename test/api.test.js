@@ -23,7 +23,12 @@ before(async () => {
     server.on('exit', code => reject(new Error('server exited ' + code)));
   });
 });
-after(() => { server.kill('SIGTERM'); fs.rmSync(DATA, { recursive: true, force: true }); });
+after(async () => {
+  const exited = new Promise(r => server.once('exit', r));
+  server.kill('SIGTERM');
+  await exited;                                       // let the final save finish first
+  fs.rmSync(DATA, { recursive: true, force: true });
+});
 
 // A tiny browser: remembers the family cookie and the grown-up token
 function client() {
