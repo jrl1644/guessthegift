@@ -85,6 +85,18 @@ Daily guesses reset at midnight in the `TZ` you set. From December 25 every kid'
 
 Resets are in each family's grown-up screen: reset one kid, clear everyone's guesses, or start over from scratch (the family account stays).
 
+## Install it as an app
+
+The game is a progressive web app (PWA), so it installs like an app, with no app store needed. Tap **Install app** in the bottom-left of the banner:
+
+- **iPhone and iPad:** it shows the steps: Share → **Add to Home Screen** → Add. Then open **Guess the Gift** from the home screen. It runs full screen, with its own icon and launch screen, and stays signed in to the family.
+- **Android, Chrome and Edge:** it opens the browser's own install prompt.
+- **Mac Safari:** File → Add to Dock.
+
+The button hides itself once the game is installed. The installed app always runs the newest version from your server. It also keeps the game's look on the device, so it opens quickly and still shows up on a bad connection; guesses need the server.
+
+Installing needs HTTPS (a Cloudflare Tunnel or reverse proxy, see above), except on `localhost`.
+
 ## Developing
 
 No dependencies, just Node 22 or newer.
@@ -99,7 +111,7 @@ npm test        # end-to-end API tests (also run by GitHub Actions before every 
 - `server.js`: HTTP server, routes and the API
 - `lib/store.js`: saved data (families, sessions, score cache) in `data/state.json`
 - `lib/scorer.js`: asks the AI model how close a guess is
-- `public/`: the page (`index.html`, `app.css`, `app.js`), icons and banner art
+- `public/`: the page (`index.html`, `app.css`, `app.js`), icons, banner art, `site.webmanifest`, `sw.js` (offline support) and `splash/` (iPhone/iPad launch screens)
 - `test/api.test.js`: end-to-end tests
 - `VERSION`: the version shown under the ? button
 - `docker-compose.yml`, `docker-compose.build.yml`, `Dockerfile`, `.env.example`

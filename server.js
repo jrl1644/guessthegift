@@ -254,12 +254,12 @@ async function api(req, res, pathname) {
 /* ---------- static files: loaded once, compressed once, revalidated by ETag ---------- */
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const files = new Map();
-for (const name of fs.readdirSync(PUBLIC)) {
+for (const name of fs.readdirSync(PUBLIC, { recursive: true })) {
   const type = TYPES[path.extname(name)];
   if (!type) continue;
   const raw = fs.readFileSync(path.join(PUBLIC, name));
   const textual = !type.startsWith('image/png');
-  files.set('/' + name, {
+  files.set('/' + name.split(path.sep).join('/'), {
     type, raw,
     br: textual ? zlib.brotliCompressSync(raw) : null,
     gz: textual ? zlib.gzipSync(raw, { level: 9 }) : null,

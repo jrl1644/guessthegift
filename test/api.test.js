@@ -62,6 +62,20 @@ test('static files are compressed, cached and locked down', async () => {
   assert.equal((await fetch(BASE + '/../server.js')).status, 404);
 });
 
+test('installable app: manifest, offline worker, icons and launch screens are served', async () => {
+  const m = await (await fetch(BASE + '/site.webmanifest')).json();
+  assert.equal(m.display, 'standalone');
+  assert.ok(m.icons.some(i => i.purpose === 'maskable'), 'has a maskable icon');
+  for (const i of m.icons) assert.equal((await fetch(BASE + i.src)).status, 200, i.src);
+  const sw = await fetch(BASE + '/sw.js');
+  assert.equal(sw.status, 200);
+  assert.match(sw.headers.get('content-type'), /javascript/);
+  const html = await (await fetch(BASE + '/')).text();
+  const splashes = [...html.matchAll(/apple-touch-startup-image" href="([^"]+)"/g)].map(x => x[1]);
+  assert.ok(splashes.length >= 5, 'has launch screens');
+  for (const s of splashes) assert.equal((await fetch(BASE + s)).status, 200, s);
+});
+
 test('nothing is visible without a family sign-in', async () => {
   const r = await client().get('/api/public');
   assert.equal(r.status, 401);

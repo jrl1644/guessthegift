@@ -470,6 +470,53 @@ async function saveAdmin(msg) {
   }
 }
 
+/* ---------- install as an app ---------- */
+// Chrome, Edge and Android hand us an install prompt; iPhone, iPad and Mac Safari need the steps shown.
+let installPrompt = null;
+const ua = navigator.userAgent;
+const isIOS = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);   // iPads say "Macintosh"
+const isMacSafari = !isIOS && /Macintosh/.test(ua) && /Safari/.test(ua) && !/Chrome|Chromium|Edg|Firefox|OPR/.test(ua);
+const runningAsApp = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const updateInstall = () => show($('installBtn'), !runningAsApp() && !!(installPrompt || isIOS || isMacSafari));
+
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; updateInstall(); });
+addEventListener('appinstalled', () => { installPrompt = null; updateInstall(); });
+matchMedia('(display-mode: standalone)').addEventListener?.('change', updateInstall);
+
+const SHARE_ICON = '<svg class="share" viewBox="0 0 24 24" aria-label="Share"><path d="M12 3v12M8 7l4-4 4 4M7 11H5.5A1.5 1.5 0 0 0 4 12.5v7A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function installSteps() {
+  if (isIOS) {
+    const iPad = /iPad/.test(ua) || /Macintosh/.test(ua);
+    const otherBrowser = /CriOS|FxiOS|EdgiOS/.test(ua);
+    return `<h2 id="pTitle">Put the game on your home screen</h2><p>It opens full screen like any other app, and stays signed in.</p>
+      <ol class="steps">
+        <li><span>Tap the Share button ${SHARE_ICON} ${otherBrowser ? 'next to the address bar' : iPad ? 'at the top of the screen' : 'at the bottom of the screen'}.</span></li>
+        <li><span>Scroll down and tap <b>Add to Home Screen</b>.</span></li>
+        <li><span>Tap <b>Add</b>. Then open <b>Guess the Gift</b> from your home screen.</span></li>
+      </ol>
+      <p class="note">Don't see Add to Home Screen? Tap <b>Edit Actions</b> at the bottom of the Share list and add it.</p>`;
+  }
+  return `<h2 id="pTitle">Add the game to your Dock</h2><p>It opens in its own window like any other app.</p>
+    <ol class="steps"><li><span>In the menu bar, choose <b>File</b>, then <b>Add to Dock</b>.</span></li><li><span>Click <b>Add</b>.</span></li></ol>`;
+}
+
+$('installBtn').addEventListener('click', async () => {
+  if (installPrompt) {
+    const p = installPrompt;
+    installPrompt = null;
+    p.prompt();
+    await p.userChoice.catch(() => null);
+    updateInstall();
+    return;
+  }
+  openDialog(installSteps() + actions(btn('iOk', 'pri', 'Got it')));
+  $('iOk').onclick = () => closeDialog(false);
+});
+updateInstall();
+
+// Offline support (also what lets browsers offer to install the game)
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* still works without it */ });
+
 /* ---------- version popover ---------- */
 $('verBtn').addEventListener('click', e => {
   e.stopPropagation();
