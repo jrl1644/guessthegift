@@ -207,3 +207,10 @@ button:disabled{opacity:.5;cursor:default}
 .fxp.flake{top:calc(100% - 6px);color:#fff;font-size:var(--s);line-height:1;text-shadow:0 0 6px #9fdcff;animation:drift var(--t) ease-out var(--d) both}
 @keyframes drift{from{transform:translate(0,0) rotate(0);opacity:1}to{transform:translate(var(--dx),var(--dy)) rotate(200deg);opacity:0}}
 @media (prefers-reduced-motion:reduce){.fxp{display:none}}
+
+/* bonus guesses */
+.dots .star{color:var(--gold);font-size:18px;line-height:1;text-shadow:0 0 6px rgba(242,193,78,.8)}
+.bonus-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.bonus-count{font-weight:800;color:var(--ink)}
+.bonus-btn{min-height:32px;padding:0 12px;border-radius:999px;background:var(--gold);color:#3a2a00;font-size:14px;font-weight:900}
+.bonus-btn.minus{background:var(--card);color:var(--soft);border:2px solid var(--line);padding:0 10px}

@@ -173,9 +173,12 @@ function renderGame(k) {
   $('best').innerHTML = k.won ? `Found it in <span>${k.g.length}</span> guesses!`
     : best ? `Closest so far: <span>#${best}</span>` : `${esc(k.name)}, make your first guess!`;
 
-  const left = Math.max(0, k.perDay - k.usedToday);
+  const regularLeft = Math.max(0, k.perDay - k.usedToday), extra = k.extra || 0;
+  const left = k.left ?? regularLeft + extra;
   show($('form'), !done); show($('dots').parentElement, !done);
-  $('dots').innerHTML = Array.from({ length: k.perDay }, (_, i) => `<i${i < k.perDay - left ? ' class="used"' : ''}></i>`).join('') + `<span>${left} left today</span>`;
+  $('dots').innerHTML = Array.from({ length: k.perDay }, (_, i) => `<i${i < k.perDay - regularLeft ? ' class="used"' : ''}></i>`).join('')
+    + '<b class="star" aria-hidden="true">★</b>'.repeat(Math.min(extra, 12))                    // saved-up bonus guesses
+    + `<span>${left} left today${extra ? ` (${extra} bonus)` : ''}</span>`;
   $('gIn').disabled = $('gBtn').disabled = busy || left === 0;
   $('gIn').placeholder = left === 0 ? 'All out! Come back tomorrow' : 'Type a guess…';
 
@@ -255,9 +258,10 @@ $('kids').addEventListener('click', e => {
     const pin = $('kp').value.trim();
     $('kOk').disabled = true;
     try {
-      me = (await call('POST', `/api/kid/${encodeURIComponent(k.id)}/login`, { pin })).kid;
-      myPin = pin; lastWord = null; $('msg').textContent = '';
+      const r = await call('POST', `/api/kid/${encodeURIComponent(k.id)}/login`, { pin });
+      me = r.kid; myPin = pin; lastWord = null; $('msg').textContent = '';
       closeDialog(false); render(); focus('gIn');
+      if (r.newBonus) showReaction(1, `⭐ You earned ${plural(r.newBonus, 'bonus guess', 'bonus guesses')}! ⭐`);
     } catch (err) { $('pe').textContent = err.error || 'Try again.'; $('kp').value = ''; focus('kp'); $('kOk').disabled = false; }
   };
   $('kOk').onclick = go;
@@ -363,7 +367,9 @@ $('gearBtn').addEventListener('click', async () => {
 
 function kidRow(k, i) {
   const status = k.id
-    ? `${plural(k.count || 0, 'guess', 'guesses')} so far${k.won ? ' · found it!' : ''} · <button class="del inline" data-reset="${i}">Reset ${esc(k.name || 'this kid')}'s game</button>`
+    ? `${plural(k.count || 0, 'guess', 'guesses')} so far${k.won ? ' · found it!' : ''} · <button class="del inline" data-reset="${i}">Reset ${esc(k.name || 'this kid')}'s game</button>
+       <span class="bonus-row"><span class="bonus-count">⭐ ${plural(k.extra || 0, 'bonus guess', 'bonus guesses')} saved</span>
+       <button class="bonus-btn" data-bonus="${i}" data-add="1" aria-label="Give ${esc(k.name)} a bonus guess">+1 bonus</button>${k.extra ? `<button class="bonus-btn minus" data-bonus="${i}" data-add="-1" aria-label="Take back one of ${esc(k.name)}'s bonus guesses">−1</button>` : ''}</span>`
     : 'New, not saved yet';
   return `<div class="krow">
     <div class="nm"><label for="n${i}">Name</label><input id="n${i}" value="${esc(k.name)}" maxlength="20"></div>
@@ -412,6 +418,15 @@ function setup(msg) {
     if (!k.id) { admin.kids.splice(i, 1); setup(); return; }
     confirmDialog(`Remove ${esc(k.name || 'this kid')}?`, `${esc(k.name || 'Their')} game, guesses and gift will be deleted.`, 'Yes, remove',
       () => { admin.kids.splice(i, 1); return saveAdmin(`${k.name || 'That kid'} was removed.`); });
+  }; });
+  P.querySelectorAll('[data-bonus]').forEach(b => { b.onclick = async () => {
+    keep();
+    const k = admin.kids[+b.dataset.bonus], add = +b.dataset.add;
+    try {
+      const r = await call('POST', '/api/admin/bonus', { id: k.id, add });
+      k.extra = r.kids.find(x => x.id === k.id)?.extra ?? k.extra;    // keep any unsaved edits on screen
+      setup(add > 0 ? `⭐ ${k.name || 'They'} got a bonus guess! They'll see it next time they play.` : `Took back one of ${k.name || 'their'} bonus guesses.`);
+    } catch (err) { $('pe').textContent = err.error || 'Could not change bonus guesses.'; }
   }; });
   P.querySelectorAll('[data-reset]').forEach(b => { b.onclick = () => {
     keep();

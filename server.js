@@ -25,13 +25,16 @@ const isChristmasOrLater = () => today().slice(5) >= '12-25';
 const clean = (s, n) => String(s ?? '').trim().replace(/\s+/g, ' ').slice(0, n);
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const isPin = s => /^\d{3,8}$/.test(s);
-const usedToday = k => k.g.filter(x => x.d === today()).length;
+const usedToday = k => k.g.filter(x => x.d === today() && !x.b).length;   // regular guesses; bonus ones are marked b
+// Bonus guesses are a saved-up reward: they don't expire and only kick in after the day's regular guesses
+const guessesLeft = (f, k) => Math.max(0, f.perDay - usedToday(k)) + (k.extra || 0);
+const MAX_BONUS = 50;
 
 const publicKid = k => ({ id: k.id, name: k.name, won: !!k.won, g: k.g.map(({ r, d }) => ({ r, d })) });
-const kidView = (f, k) => ({ id: k.id, name: k.name, won: !!k.won, g: k.g, usedToday: usedToday(k), perDay: f.perDay, gift: k.won || isChristmasOrLater() ? k.gift : null });
+const kidView = (f, k) => ({ id: k.id, name: k.name, won: !!k.won, g: k.g, usedToday: usedToday(k), perDay: f.perDay, extra: k.extra || 0, left: guessesLeft(f, k), gift: k.won || isChristmasOrLater() ? k.gift : null });
 const pushOf = f => (f.push ||= { at: '', last: '', subs: [] });
 const pushView = f => ({ remindAt: pushOf(f).at, remindDevices: pushOf(f).subs.length });
-const adminView = f => ({ remindAt: pushOf(f).at, remindDevices: pushOf(f).subs.length, family: f.display, familyLogin: f.name, perDay: f.perDay, kids: f.kids.map(k => ({ id: k.id, name: k.name, gift: k.gift, pin: k.pin, count: k.g.length, won: !!k.won })) });
+const adminView = f => ({ remindAt: pushOf(f).at, remindDevices: pushOf(f).subs.length, family: f.display, familyLogin: f.name, perDay: f.perDay, kids: f.kids.map(k => ({ id: k.id, name: k.name, gift: k.gift, pin: k.pin, count: k.g.length, won: !!k.won, extra: k.extra || 0 })) });
 
 class HttpError extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
 const fail = (status, msg, extra) => { throw new HttpError(status, msg, extra); };
@@ -102,7 +105,12 @@ const routes = {
   /* everything below needs a family; `fam` is guaranteed */
   'GET /api/public': ({ fam }) => ({ version: VERSION, family: fam.display, setup: !!fam.adminPin, perDay: fam.perDay, today: today(), kids: fam.kids.map(publicKid) }),
 
-  'POST /api/kid/:id/login': ({ req, fam, params, body }) => ({ kid: kidView(fam, checkKid(req, fam, params.id, body.pin)) }),
+  'POST /api/kid/:id/login': async ({ req, fam, params, body }) => {
+    const k = checkKid(req, fam, params.id, body.pin);
+    const newBonus = k.newBonus || 0;                     // a celebration the first time they log in after a reward
+    if (newBonus) { k.newBonus = 0; await store.save(); }
+    return { kid: kidView(fam, k), newBonus };
+  },
   'POST /api/kid/:id/guess': async ({ req, fam, params, body }) => {
     const k = checkKid(req, fam, params.id, body.pin);
     const word = clean(body.word, 40).toLowerCase();
@@ -110,7 +118,7 @@ const routes = {
     if (k.won || isChristmasOrLater()) fail(409, 'This game is finished!', { kid: kidView(fam, k) });
     const prev = k.g.find(x => x.w === word);
     if (prev) return { result: { dup: true, w: word, r: prev.r }, kid: kidView(fam, k) };
-    if (usedToday(k) >= fam.perDay) fail(429, 'All out of guesses today. Come back tomorrow!', { kid: kidView(fam, k) });
+    if (guessesLeft(fam, k) <= 0) fail(429, 'All out of guesses today. Come back tomorrow!', { kid: kidView(fam, k) });
     if (scoringKids.has(k.id)) fail(429, 'Still checking your last guess…');
     scoringKids.add(k.id);
     try {
@@ -119,7 +127,10 @@ const routes = {
       catch (e) { console.error('scoring failed:', e.message); fail(502, "The guess checker isn't working right now (that guess didn't count). A grown-up can open ⚙ Grown-ups and tap Test the AI scorer to see why."); }
       if (!s.valid) return { result: { invalid: true, w: word }, kid: kidView(fam, k) };
       if (!store.familyExists(fam.id) || !fam.kids.includes(k)) fail(409, 'The game was changed. Reload the page.');
-      k.g.push({ w: word, r: s.rank, d: today() });
+      if (guessesLeft(fam, k) <= 0) fail(429, 'All out of guesses today. Come back tomorrow!', { kid: kidView(fam, k) });
+      const bonus = usedToday(k) >= fam.perDay;              // regular guesses are used first
+      if (bonus) k.extra -= 1;
+      k.g.push({ w: word, r: s.rank, d: today(), ...(bonus && { b: 1 }) });
       if (s.rank === 1) k.won = true;
       await store.save();
       return { result: { w: word, r: s.rank }, kid: kidView(fam, k) };
@@ -199,6 +210,17 @@ const routes = {
     store.endFamilySessions(fam.id);                // other devices must sign in again
     signIn(req, res, fam.id); await store.save();
     return { ok: true };
+  },
+  'POST /api/admin/bonus': async ({ fam, body }) => {
+    const k = fam.kids.find(x => x.id === body.id);
+    if (!k) fail(404, 'No such player. Save new kids first.');
+    const add = parseInt(body.add, 10);
+    if (![1, -1].includes(add)) fail(400, 'Add or take away one bonus guess at a time.');
+    if (add > 0 && (k.extra || 0) >= MAX_BONUS) fail(400, `${k.name} already has ${MAX_BONUS} bonus guesses saved up.`);
+    k.extra = Math.max(0, (k.extra || 0) + add);
+    k.newBonus = Math.max(0, Math.min(k.extra, (k.newBonus || 0) + add));
+    await store.save();
+    return adminView(fam);
   },
   'POST /api/admin/reset': async ({ fam, body }) => {
     const list = body.id ? fam.kids.filter(k => k.id === body.id) : fam.kids;
@@ -377,7 +399,7 @@ function reminderFor(fam) {
   const d = today();
   if (d.slice(5) === '12-25') return { title: 'Merry Christmas! 🎄', body: 'Open Guess the Gift to see what your presents are!', tag: 'daily' };
   if (isChristmasOrLater()) return null;
-  const waiting = fam.kids.filter(k => !k.won && usedToday(k) < fam.perDay).map(k => k.name);
+  const waiting = fam.kids.filter(k => !k.won && guessesLeft(fam, k) > 0).map(k => k.name);
   if (!waiting.length) return null;                     // everyone's done for today: no nagging
   const [y] = d.split('-').map(Number);
   const sleeps = Math.round((new Date(y, 11, 25) - new Date(d + 'T00:00')) / 864e5);

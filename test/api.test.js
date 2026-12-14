@@ -143,6 +143,44 @@ test('a full game: guesses, duplicates, invalid words, daily limit, winning', as
   assert.equal((await guess('car')).status, 409, 'finished games take no more guesses');
 });
 
+test('bonus guesses: saved up, used after the daily ones, celebrated once', async () => {
+  const { c, kids } = await makeFamily('The Bonuses', [{ name: 'Ava', gift: 'scooter', pin: '111' }]);
+  const ava = kids[0].id, guess = word => c.post(`/api/kid/${ava}/guess`, { pin: '111', word });
+  for (const w of ['bike', 'toy', 'wheels']) assert.equal((await guess(w)).status, 200);
+  assert.equal((await guess('helmet')).status, 429, 'daily guesses used up');
+
+  c.lock();
+  assert.equal((await c.post('/api/admin/bonus', { id: ava, add: 1 })).status, 401, 'only grown-ups give bonuses');
+  await c.post('/api/admin/login', { pin: '1234' });
+  await c.post('/api/admin/bonus', { id: ava, add: 1 });
+  await c.post('/api/admin/bonus', { id: ava, add: 1 });
+  await c.post('/api/admin/bonus', { id: ava, add: 1 });
+  const taken = await c.post('/api/admin/bonus', { id: ava, add: -1 });
+  assert.equal(taken.json.kids[0].extra, 2, 'grown-ups can take one back');
+  assert.equal((await c.post('/api/admin/bonus', { id: ava, add: 5 })).status, 400, 'one at a time');
+
+  const login = await c.post(`/api/kid/${ava}/login`, { pin: '111' });
+  assert.equal(login.json.newBonus, 2, 'the kid is told about the reward');
+  assert.equal(login.json.kid.left, 2);
+  assert.equal((await c.post(`/api/kid/${ava}/login`, { pin: '111' })).json.newBonus, 0, 'only once');
+
+  const used = await guess('helmet');
+  assert.equal(used.status, 200, 'a bonus guess unlocks another try');
+  assert.equal(used.json.kid.extra, 1);
+  assert.equal(used.json.kid.g.find(x => x.w === 'helmet').b, 1, 'marked as a bonus guess');
+  await guess('bell');
+  assert.equal((await guess('horn')).status, 429, 'bonuses run out too');
+});
+
+test('bonus guesses wait until the regular ones are used', async () => {
+  const { c, kids } = await makeFamily('The Savers', [{ name: 'Leo', gift: 'lego', pin: '222' }]);
+  const leo = kids[0].id;
+  await c.post('/api/admin/bonus', { id: leo, add: 1 });
+  const first = await c.post(`/api/kid/${leo}/guess`, { pin: '222', word: 'ball' });
+  assert.equal(first.json.kid.extra, 1, 'bonus still saved');
+  assert.equal(first.json.kid.left, 3, '2 regular + 1 bonus');
+});
+
 test('families are completely separate', async () => {
   const a = await makeFamily('The Lees', [{ name: 'Leo', gift: 'lego', pin: '222' }]);
   const b = await makeFamily('The Kims', [{ name: 'Mia', gift: 'paint set', pin: '333' }]);
