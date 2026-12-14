@@ -70,7 +70,7 @@ before(async () => {
     });
   }).listen(PUSH_PORT);
   server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-    env: { ...process.env, PORT, DATA_DIR: DATA, SCORER: 'mock', SIGNUP_CODE: 'elf', TZ, PUSH_ALLOW_ANY_ENDPOINT: '1', REMIND_INTERVAL_MS: '300' },
+    env: { ...process.env, PORT, DATA_DIR: DATA, SCORER: 'mock', SIGNUP_CODE: 'elf', TZ, PUSH_ALLOW_ANY_ENDPOINT: '1', REMIND_INTERVAL_MS: '300', BONUS_NOTIFY_DELAY_MS: '400' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise((resolve, reject) => {
@@ -177,6 +177,28 @@ test('no reminder when every kid has used today\'s guesses', { skip: isXmas() &&
   await c.post('/api/push/subscribe', devices.laptop.sub);
   await c.post('/api/admin/push/time', { at: nowHHMM() });
   assert.equal(await waitFor(() => inbox.some(m => m.device === 'laptop'), 1500), false);
+});
+
+test('bonus guesses pop up as one notification with the total', async () => {
+  const { c, kids } = await family('The Stars', [{ name: 'Ava', gift: 'scooter', pin: '111' }]);
+  devices.starphone = device('starphone');
+  await c.post('/api/push/subscribe', devices.starphone.sub);
+  for (const add of [1, 1, 1, -1]) await c.post('/api/admin/bonus', { id: kids[0].id, add });   // quick taps
+  assert.ok(await waitFor(() => inbox.some(m => m.device === 'starphone')));
+  await new Promise(r => setTimeout(r, 700));
+  const got = inbox.filter(m => m.device === 'starphone');
+  assert.equal(got.length, 1, 'one notification for several taps');
+  assert.equal(got[0].message.title, '⭐ Bonus guesses!');
+  assert.equal(got[0].message.body, 'Ava earned 2 bonus guesses! Tap to use them.');
+});
+
+test('no bonus notification if the kid already saw it', async () => {
+  const { c, kids } = await family('The Quick', [{ name: 'Leo', gift: 'lego', pin: '222' }]);
+  devices.quickpad = device('quickpad');
+  await c.post('/api/push/subscribe', devices.quickpad.sub);
+  await c.post('/api/admin/bonus', { id: kids[0].id, add: 1 });
+  await c.post(`/api/kid/${kids[0].id}/login`, { pin: '222' });            // opened the game right away
+  assert.equal(await waitFor(() => inbox.some(m => m.device === 'quickpad'), 1200), false);
 });
 
 test('devices that unsubscribed in the browser are forgotten', async () => {

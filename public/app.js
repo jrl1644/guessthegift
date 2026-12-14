@@ -425,7 +425,7 @@ function setup(msg) {
     try {
       const r = await call('POST', '/api/admin/bonus', { id: k.id, add });
       k.extra = r.kids.find(x => x.id === k.id)?.extra ?? k.extra;    // keep any unsaved edits on screen
-      setup(add > 0 ? `⭐ ${k.name || 'They'} got a bonus guess! They'll see it next time they play.` : `Took back one of ${k.name || 'their'} bonus guesses.`);
+      setup(add > 0 ? `⭐ ${k.name || 'They'} got a bonus guess! ${admin.remindDevices ? 'A notification goes out in a few seconds.' : "They'll see it next time they play."}` : `Took back one of ${k.name || 'their'} bonus guesses.`);
     } catch (err) { $('pe').textContent = err.error || 'Could not change bonus guesses.'; }
   }; });
   P.querySelectorAll('[data-reset]').forEach(b => { b.onclick = () => {

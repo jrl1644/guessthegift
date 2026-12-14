@@ -220,6 +220,7 @@ const routes = {
     k.extra = Math.max(0, (k.extra || 0) + add);
     k.newBonus = Math.max(0, Math.min(k.extra, (k.newBonus || 0) + add));
     await store.save();
+    announceBonus(fam, k);
     return adminView(fam);
   },
   'POST /api/admin/reset': async ({ fam, body }) => {
@@ -418,6 +419,24 @@ async function notify(fam, subs, message) {
   const errors = results.filter(r => r.error).map(r => r.error);
   if (errors.length) console.error(`reminders for "${fam.name}":`, errors.join('; '));
   return { sent: results.filter(r => r.ok).length, errors };
+}
+
+// A bonus pops up on the family's devices. Taps close together become one notification with the total;
+// nothing is sent if the bonus was taken back or the kid already saw it in the game.
+const BONUS_DELAY = +env.BONUS_NOTIFY_DELAY_MS || 15000;
+const bonusTimers = new Map();
+function announceBonus(fam, k) {
+  clearTimeout(bonusTimers.get(k.id));
+  bonusTimers.set(k.id, setTimeout(() => {
+    bonusTimers.delete(k.id);
+    const n = k.newBonus || 0, subs = fam.push?.subs || [];
+    if (!n || k.won || !subs.length || !store.familyExists(fam.id) || !fam.kids.includes(k)) return;
+    notify(fam, subs, {
+      title: '⭐ Bonus guesses!',
+      body: `${k.name} earned ${n === 1 ? 'a bonus guess' : `${n} bonus guesses`}! Tap to use ${n === 1 ? 'it' : 'them'}.`,
+      tag: 'bonus-' + k.id,                  // a newer bonus note replaces the older one
+    });
+  }, BONUS_DELAY).unref());
 }
 
 // Every 30 s: send each family's reminder once a day, at or soon after its chosen time
