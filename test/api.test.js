@@ -67,6 +67,15 @@ test('static files are compressed, cached and locked down', async () => {
   assert.equal((await fetch(BASE + '/../server.js')).status, 404);
 });
 
+test('the page knows its own version, so stale copies can reload themselves', async () => {
+  const { version } = await (await fetch(BASE + '/api/family/version')).json();
+  assert.ok(version);
+  const html = await (await fetch(BASE + '/')).text();
+  assert.ok(html.includes(`<meta name="app-version" content="${encodeURIComponent(version)}">`));
+  assert.ok(html.includes(`app.js?v=${encodeURIComponent(version)}`) && html.includes(`app.css?v=${encodeURIComponent(version)}`));
+  assert.equal((await fetch(BASE + `/app.js?v=${version}`)).status, 200, 'versioned URLs still serve the file');
+});
+
 test('link previews point at the full address of the site', async () => {
   // fetch() can't set Host, so use node:http
   const get = host => new Promise((ok, bad) => require('node:http').get({ port: PORT, path: '/', headers: { host } }, r => { let b = ''; r.on('data', c => { b += c; }); r.on('end', () => ok(b)); }).on('error', bad));

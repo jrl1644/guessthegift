@@ -50,15 +50,33 @@ function signedOut(j = {}) {
   render(true);
 }
 
+/* ---------- stay current: reload when the server has a newer version ----------
+   Installed apps (especially on iPhone) resume from memory instead of reloading, so after a redeploy
+   they'd keep running the old page. Each time the app comes back we compare versions. */
+const PAGE_VERSION = document.querySelector('meta[name="app-version"]')?.content || '';
+function reloadIfStale(serverVersion) {
+  if (!serverVersion || !PAGE_VERSION || PAGE_VERSION.startsWith('__') || serverVersion === PAGE_VERSION) return false;
+  let tried = '';
+  try { tried = sessionStorage.getItem('gtg-reloaded-for') || ''; sessionStorage.setItem('gtg-reloaded-for', serverVersion); } catch { /* private mode */ }
+  if (tried === serverVersion) return false;           // already reloaded once for this version: don't loop
+  navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
+  location.reload();
+  return true;
+}
+async function checkVersion() {
+  try { reloadIfStale((await call('GET', '/api/family/version')).version); } catch { /* offline: try next time */ }
+}
+
 async function refresh(force = false) {
   try {
     const next = await call('GET', '/api/public');
+    if (reloadIfStale(next.version)) return;
     $('verTxt').textContent = `Version ${next.version || 'unknown'}`;
     pub = next;
     if (!busy && !dialogOpen()) render(force);
     autoReminders();
   } catch (e) {
-    if (e.needLogin) $('verTxt').textContent = `Version ${e.version || 'unknown'}`;
+    if (e.needLogin) { if (reloadIfStale(e.version)) return; $('verTxt').textContent = `Version ${e.version || 'unknown'}`; }
     else $('msg').textContent = e.error || 'Could not load the game.';
   }
 }
@@ -660,4 +678,5 @@ render();
 refresh(true);
 // keep the who's-playing chart fresh while it's on screen (redraws only if something changed)
 setInterval(() => { if (!me && !document.hidden) refresh(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !me) refresh(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; checkVersion(); if (!me) refresh(); });
+addEventListener('pageshow', e => { if (e.persisted) checkVersion(); });   // restored from the back/forward cache

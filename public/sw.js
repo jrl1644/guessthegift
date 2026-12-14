@@ -1,8 +1,8 @@
 // Guess the Gift service worker.
 // Keeps the game's look (page, styles, script, art) on the device so the app opens instantly
 // and still shows up on a bad connection. Game data (/api/*) is never stored here.
-const CACHE = 'gtg-shell-v2';
-const SHELL = ['/', '/app.css', '/app.js', '/gifts.svg', '/wire-h.svg', '/wire-v.svg', '/snowflake.svg', '/favicon.svg', '/icon-192.png', '/site.webmanifest'];
+const CACHE = 'gtg-shell-v3';
+const SHELL = ['/', '/gifts.svg', '/wire-h.svg', '/wire-v.svg', '/snowflake.svg', '/favicon.svg', '/icon-192.png', '/site.webmanifest'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

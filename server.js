@@ -100,6 +100,7 @@ const routes = {
     misses.delete(key); signIn(req, res, f.id); await store.save();
     return { ok: true };
   },
+  'GET /api/family/version': () => ({ version: VERSION }),
   'POST /api/family/logout': async ({ req, res }) => { signOut(req, res); await store.save(); return { ok: true }; },
 
   /* everything below needs a family; `fam` is guaranteed */
@@ -352,7 +353,7 @@ function indexPage(req) {
   const o = origin(req);
   if (!pageFor.has(o)) {
     if (pageFor.size > 20) pageFor.clear();
-    const raw = Buffer.from(files.get('/index.html').raw.toString().replaceAll('__ORIGIN__', o));
+    const raw = Buffer.from(files.get('/index.html').raw.toString().replaceAll('__ORIGIN__', o).replaceAll('__VERSION__', encodeURIComponent(VERSION)));
     pageFor.set(o, { ...files.get('/index.html'), raw, br: zlib.brotliCompressSync(raw), gz: zlib.gzipSync(raw, { level: 9 }),
       etag: '"' + crypto.createHash('sha1').update(raw).digest('base64url').slice(0, 16) + '"' });
   }
