@@ -190,6 +190,31 @@ test('bonus guesses wait until the regular ones are used', async () => {
   assert.equal(first.json.kid.left, 3, '2 regular + 1 bonus');
 });
 
+test('kids set their own PIN when a grown-up leaves it blank', async () => {
+  const { c, kids } = await makeFamily('The Pickers', [{ name: 'Zoe', gift: 'kite', pin: '' }]);
+  const zoe = kids[0].id, base = `/api/kid/${zoe}`;
+  assert.equal((await c.get('/api/public')).json.kids[0].needsPin, true);
+  assert.equal((await c.post(`${base}/guess`, { pin: '', word: 'wind' })).status, 403, 'no guessing until a PIN is picked');
+  assert.equal((await c.post(`${base}/set-pin`, { newPin: '12' })).status, 400, 'too short');
+  assert.equal((await c.post(`${base}/set-pin`, { newPin: '2468' })).status, 200);
+  assert.equal((await c.post(`${base}/set-pin`, { newPin: '1111' })).status, 409, 'only once: after that, change it with the old PIN');
+  assert.equal((await c.get('/api/public')).json.kids[0].needsPin, false);
+  assert.equal((await c.post(`${base}/login`, { pin: '' })).status, 401);
+  assert.equal((await c.post(`${base}/guess`, { pin: '2468', word: 'wind' })).status, 200);
+  assert.equal((await c.get('/api/admin/state')).json.kids[0].pin, '2468', 'grown-ups can still see it');
+  assert.equal((await client().post(`${base}/set-pin`, { newPin: '9999' })).status, 401, 'needs the family sign-in');
+});
+
+test('kids change their own PIN with the current one', async () => {
+  const { c, kids } = await makeFamily('The Changers', [{ name: 'Max', gift: 'drone', pin: '111' }]);
+  const base = `/api/kid/${kids[0].id}`;
+  assert.equal((await c.post(`${base}/change-pin`, { pin: '999', newPin: '5555' })).status, 401, 'wrong current PIN');
+  assert.equal((await c.post(`${base}/change-pin`, { pin: '111', newPin: 'abc' })).status, 400);
+  assert.equal((await c.post(`${base}/change-pin`, { pin: '111', newPin: '5555' })).status, 200);
+  assert.equal((await c.post(`${base}/login`, { pin: '111' })).status, 401, 'old PIN stops working');
+  assert.equal((await c.post(`${base}/login`, { pin: '5555' })).status, 200);
+});
+
 test('families are completely separate', async () => {
   const a = await makeFamily('The Lees', [{ name: 'Leo', gift: 'lego', pin: '222' }]);
   const b = await makeFamily('The Kims', [{ name: 'Mia', gift: 'paint set', pin: '333' }]);

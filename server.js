@@ -30,7 +30,7 @@ const usedToday = k => k.g.filter(x => x.d === today() && !x.b).length;   // reg
 const guessesLeft = (f, k) => Math.max(0, f.perDay - usedToday(k)) + (k.extra || 0);
 const MAX_BONUS = 50;
 
-const publicKid = k => ({ id: k.id, name: k.name, won: !!k.won, g: k.g.map(({ r, d }) => ({ r, d })) });
+const publicKid = k => ({ id: k.id, name: k.name, won: !!k.won, needsPin: !k.pin, g: k.g.map(({ r, d }) => ({ r, d })) });
 const kidView = (f, k) => ({ id: k.id, name: k.name, won: !!k.won, g: k.g, usedToday: usedToday(k), perDay: f.perDay, extra: k.extra || 0, left: guessesLeft(f, k), gift: k.won || isChristmasOrLater() ? k.gift : null });
 const pushOf = f => (f.push ||= { at: '', last: '', subs: [] });
 const pushView = f => ({ remindAt: pushOf(f).at, remindDevices: pushOf(f).subs.length });
@@ -112,8 +112,27 @@ const routes = {
     if (newBonus) { k.newBonus = 0; await store.save(); }
     return { kid: kidView(fam, k), newBonus };
   },
+  // A kid with no PIN yet makes one up the first time they play
+  'POST /api/kid/:id/set-pin': async ({ fam, params, body }) => {
+    const k = fam.kids.find(x => x.id === params.id);
+    if (!k) fail(404, 'No such player.');
+    if (k.pin) fail(409, 'You already have a PIN. Use it to play, or change it once you are in.');
+    const pin = clean(body.newPin, 8);
+    if (!isPin(pin)) fail(400, 'Your PIN needs 3 to 8 numbers.');
+    k.pin = pin; await store.save();
+    return { ok: true };
+  },
+  // Kids change their own PIN, but only by typing the current one first
+  'POST /api/kid/:id/change-pin': async ({ req, fam, params, body }) => {
+    const k = checkKid(req, fam, params.id, body.pin);
+    const pin = clean(body.newPin, 8);
+    if (!isPin(pin)) fail(400, 'Your new PIN needs 3 to 8 numbers.');
+    k.pin = pin; await store.save();
+    return { ok: true };
+  },
   'POST /api/kid/:id/guess': async ({ req, fam, params, body }) => {
     const k = checkKid(req, fam, params.id, body.pin);
+    if (!k.pin) fail(403, 'Pick your secret PIN first, then you can guess!');
     const word = clean(body.word, 40).toLowerCase();
     if (!word) fail(400, 'Type a word first.');
     if (k.won || isChristmasOrLater()) fail(409, 'This game is finished!', { kid: kidView(fam, k) });
@@ -186,7 +205,7 @@ const routes = {
     for (const x of (Array.isArray(body.kids) ? body.kids : []).slice(0, 20)) {
       const name = clean(x.name, 20), gift = clean(x.gift, 40), pin = clean(x.pin, 8);
       if (!name || !gift) fail(400, 'Every kid needs a name and a secret gift.');
-      if (!isPin(pin)) fail(400, `${name} needs a PIN of 3 to 8 digits.`);
+      if (pin && !isPin(pin)) fail(400, `${name}'s PIN must be 3 to 8 digits, or leave it blank so ${name} picks one.`);
       const old = fam.kids.find(k => k.id === x.id);
       if (!old) { next.push({ id: store.rid('k', 5), name, gift, pin, g: [], won: false }); continue; }
       if (old.gift.toLowerCase() !== gift.toLowerCase()) { old.g = []; old.won = false; }   // a new gift starts that kid over

@@ -177,7 +177,7 @@ function render(force = true) {
 }
 
 function renderGame(k) {
-  $('kids').innerHTML = `<span class="as">Playing as <b>${esc(k.name)}</b></span><button type="button" class="glass" data-switch>Switch player</button>`;
+  $('kids').innerHTML = `<span class="as">Playing as <b>${esc(k.name)}</b></span><button type="button" class="glass" data-switch>Switch player</button><button type="button" class="glass" data-chpin>Change PIN</button>`;
   const guesses = [...k.g].sort((a, b) => a.r - b.r);
   const best = guesses[0]?.r ?? null;
   const done = !!k.gift;                               // server only sends the gift once it's won or Christmas
@@ -262,29 +262,81 @@ function authForm(mode) {
 }
 
 /* ---------- kids: pick a player, then guess ---------- */
-$('kids').addEventListener('click', e => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  if (b.hasAttribute('data-switch')) { me = null; myPin = ''; lastWord = null; $('msg').textContent = ''; refresh(true); return; }
-  const k = pub.kids.find(x => x.id === b.dataset.id);
-  if (!k) return;
+/* ---------- kids: pick a player, set or change a PIN, then guess ---------- */
+const PIN_FIELD = (id, label) => `<label for="${id}">${label}</label><input id="${id}" class="pinbig" type="password" inputmode="numeric" maxlength="8" autocomplete="off">`;
+const onEnter = (ids, fn) => ids.forEach(id => { $(id).onkeydown = e => { if (e.key === 'Enter') fn(); }; });
+
+async function startPlaying(k, pin) {
+  const r = await call('POST', `/api/kid/${encodeURIComponent(k.id)}/login`, { pin });
+  me = r.kid; myPin = pin; lastWord = null; $('msg').textContent = '';
+  closeDialog(false); render(); focus('gIn');
+  if (r.newBonus) showReaction(1, `⭐ You earned ${plural(r.newBonus, 'bonus guess', 'bonus guesses')}! ⭐`);
+}
+
+// Two boxes for a new PIN, so a typo can't lock a kid out
+function readNewPin(a, b) {
+  const p1 = $(a).value.trim(), p2 = $(b).value.trim();
+  if (!/^\d{3,8}$/.test(p1)) throw { error: 'Use 3 to 8 numbers.' };
+  if (p1 !== p2) throw { error: "Those two PINs don't match. Try again!" };
+  return p1;
+}
+
+function enterPin(k) {
   openDialog(`<h2 id="pTitle">Hi, ${esc(k.name)}!</h2><p>Type your secret PIN.</p>
     <label for="kp" class="hide">PIN</label><input id="kp" class="pinbig" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
     <div class="err" id="pe"></div>
     <div class="p-act"><button class="pri" id="kOk">Let's play</button><button class="sec" id="kX">Not me</button></div>`);
   const go = async () => {
-    const pin = $('kp').value.trim();
+    $('kOk').disabled = true;
+    try { await startPlaying(k, $('kp').value.trim()); }
+    catch (err) { $('pe').textContent = err.error || 'Try again.'; $('kp').value = ''; focus('kp'); $('kOk').disabled = false; }
+  };
+  $('kOk').onclick = go; onEnter(['kp'], go); $('kX').onclick = () => closeDialog();
+}
+
+function makePin(k) {
+  openDialog(`<h2 id="pTitle">Hi, ${esc(k.name)}!</h2><p>Make up a secret PIN, 3 to 8 numbers. You'll type it each time you play, so pick one you'll remember!</p>
+    ${PIN_FIELD('np1', 'Your new PIN')}${PIN_FIELD('np2', 'Type it again')}
+    <div class="err" id="pe"></div>
+    <div class="p-act"><button class="pri" id="kOk">Save my PIN</button><button class="sec" id="kX">Not me</button></div>`);
+  const go = async () => {
     $('kOk').disabled = true;
     try {
-      const r = await call('POST', `/api/kid/${encodeURIComponent(k.id)}/login`, { pin });
-      me = r.kid; myPin = pin; lastWord = null; $('msg').textContent = '';
-      closeDialog(false); render(); focus('gIn');
-      if (r.newBonus) showReaction(1, `⭐ You earned ${plural(r.newBonus, 'bonus guess', 'bonus guesses')}! ⭐`);
-    } catch (err) { $('pe').textContent = err.error || 'Try again.'; $('kp').value = ''; focus('kp'); $('kOk').disabled = false; }
+      const pin = readNewPin('np1', 'np2');
+      await call('POST', `/api/kid/${encodeURIComponent(k.id)}/set-pin`, { newPin: pin });
+      k.needsPin = false;
+      await startPlaying(k, pin);
+      $('msg').textContent = 'PIN saved! Now make your first guess.';
+    } catch (err) { $('pe').textContent = err.error || 'Try again.'; $('kOk').disabled = false; }
   };
-  $('kOk').onclick = go;
-  $('kp').onkeydown = e2 => { if (e2.key === 'Enter') go(); };
-  $('kX').onclick = () => closeDialog();
+  $('kOk').onclick = go; onEnter(['np1', 'np2'], go); $('kX').onclick = () => closeDialog();
+}
+
+function changePin() {
+  const k = me;
+  openDialog(`<h2 id="pTitle">Change your PIN</h2><p>First type the PIN you use now, then make up a new one.</p>
+    ${PIN_FIELD('cp0', 'Your PIN now')}${PIN_FIELD('cp1', 'New PIN (3 to 8 numbers)')}${PIN_FIELD('cp2', 'Type the new PIN again')}
+    <div class="err" id="pe"></div>
+    <div class="p-act"><button class="pri" id="kOk">Change my PIN</button><button class="sec" id="kX">Cancel</button></div>`);
+  const go = async () => {
+    $('kOk').disabled = true;
+    try {
+      const pin = readNewPin('cp1', 'cp2');
+      await call('POST', `/api/kid/${encodeURIComponent(k.id)}/change-pin`, { pin: $('cp0').value.trim(), newPin: pin });
+      myPin = pin; closeDialog(false); render();
+      $('msg').textContent = 'Your PIN is changed. Use the new one next time!';
+    } catch (err) { $('pe').textContent = err.error || 'Try again.'; $('kOk').disabled = false; }
+  };
+  $('kOk').onclick = go; onEnter(['cp0', 'cp1', 'cp2'], go); $('kX').onclick = () => closeDialog(false);
+}
+
+$('kids').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.hasAttribute('data-switch')) { me = null; myPin = ''; lastWord = null; $('msg').textContent = ''; refresh(true); return; }
+  if (b.hasAttribute('data-chpin')) { changePin(); return; }
+  const k = pub.kids.find(x => x.id === b.dataset.id);
+  if (k) (k.needsPin ? makePin : enterPin)(k);
 });
 
 // Animated reaction: icy for cold guesses, on fire for close ones
@@ -392,14 +444,14 @@ function kidRow(k, i) {
   return `<div class="krow">
     <div class="nm"><label for="n${i}">Name</label><input id="n${i}" value="${esc(k.name)}" maxlength="20"></div>
     <div class="gf"><label for="s${i}">Secret gift</label><input id="s${i}" type="password" value="${esc(k.gift)}" maxlength="40" data-peek></div>
-    <div class="pn"><label for="p${i}">Kid's PIN</label><input id="p${i}" type="password" inputmode="numeric" maxlength="8" value="${esc(k.pin)}" data-peek autocomplete="off"></div>
+    <div class="pn"><label for="p${i}">Kid's PIN</label><input id="p${i}" type="password" inputmode="numeric" maxlength="8" value="${esc(k.pin)}" placeholder="Kid picks" data-peek autocomplete="off"></div>
     <button class="del" data-del="${i}" aria-label="Remove ${esc(k.name)}">Remove</button>
     <small>${status}</small></div>`;
 }
 
 function setup(msg) {
   openDialog(`<h2 id="pTitle">Grown-up setup</h2>
-    <p>Give each kid one secret gift: one or two words work best, like "scooter" or "art set", and a PIN they'll type to play. Changing a gift starts that kid over.</p>
+    <p>Give each kid one secret gift: one or two words work best, like "scooter" or "art set", and a PIN they'll type to play. Leave the PIN blank to let the kid make up their own. Kids can change their PIN while playing. Changing a gift starts that kid over.</p>
     <div id="krows">${admin.kids.map(kidRow).join('') || '<p>No kids yet.</p>'}</div>
     ${actions(btn('addK', 'sec', '+ Add a kid'), btn('peek', 'sec', 'Show gifts &amp; PINs'))}
     <label for="per">Guesses per day</label><select id="per">${[1, 2, 3, 4, 5, 6, 8, 10, 15].map(n => `<option${n === admin.perDay ? ' selected' : ''}>${n}</option>`).join('')}</select>
