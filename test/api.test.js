@@ -67,6 +67,20 @@ test('static files are compressed, cached and locked down', async () => {
   assert.equal((await fetch(BASE + '/../server.js')).status, 404);
 });
 
+test('link previews point at the full address of the site', async () => {
+  // fetch() can't set Host, so use node:http
+  const get = host => new Promise((ok, bad) => require('node:http').get({ port: PORT, path: '/', headers: { host } }, r => { let b = ''; r.on('data', c => { b += c; }); r.on('end', () => ok(b)); }).on('error', bad));
+  const html = await get('gifts.example.com');
+  assert.match(html, /<meta property="og:image" content="http:\/\/gifts\.example\.com\/preview\.png">/);
+  assert.match(html, /twitter:card" content="summary_large_image"/);
+  assert.ok(!html.includes('__ORIGIN__'));
+  const odd = await get('bad"host');
+  assert.ok(!odd.includes('bad"host'), 'a strange Host header is never echoed into the page');
+  const img = await fetch(BASE + '/preview.png');
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+});
+
 test('installable app: manifest, offline worker, icons and launch screens are served', async () => {
   const m = await (await fetch(BASE + '/site.webmanifest')).json();
   assert.equal(m.display, 'standalone');

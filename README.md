@@ -1,5 +1,13 @@
 # Guess the Gift 🎁
 
+**Play it:** [guessthegift.joesgamingserver.com](https://guessthegift.joesgamingserver.com) (new families need an invite code)
+
+<p align="center">
+  <img src="docs/play.png" width="290" alt="A kid's game: the calendar shows 12 sleeps until Christmas, a wrapped present, the guess box and an icy 'Brrr, cold!' reaction">
+  &nbsp;
+  <img src="docs/closest.png" width="290" alt="Who's playing screen with a colored bar for each child showing who is getting closest to their gift">
+</p>
+
 A Contexto-style Christmas game for kids. Any number of families can share one site: each family signs in with its own name and password and only ever sees its own kids and progress. Inside a family, each kid has a secret present and a PIN. Every day until Christmas they get a few guesses, and each guess gets a number: **#1 is the gift itself**, and smaller numbers are closer. The present on screen opens a little more as they get warmer, and the welcome screen charts who's getting closest.
 
 The gifts and PINs stay on your server. The kids' browsers only ever see their own family's names, guesses and scores.
@@ -64,6 +72,8 @@ Pick one:
   ```
   Also set `TRUST_PROXY=1` in `.env` so the wrong-PIN pause applies per visitor.
 - **Your existing reverse proxy** (Caddy, Traefik, Nginx Proxy Manager): point it at your `PORT` (8080 by default), use HTTPS, and set `TRUST_PROXY=1`.
+
+**Link previews:** set `PUBLIC_URL` in `.env` to the address people use, such as `PUBLIC_URL=https://guessthegift.example.com`. Shared links in Messages and chat apps then show a picture of the game. Without it, the server works the address out from each request.
 
 Nothing is visible without a family sign-in. After 5 wrong passwords or PINs in a row, that visitor has to wait a minute.
 

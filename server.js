@@ -317,8 +317,27 @@ const SECURITY = {
   'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 };
 
+// Link previews need the site's full address. PUBLIC_URL wins; otherwise it comes from the request.
+const PUBLIC_URL = String(env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+function origin(req) {
+  if (/^https?:\/\/[^/\s]+$/.test(PUBLIC_URL)) return PUBLIC_URL;
+  const host = String((env.TRUST_PROXY === '1' && req.headers['x-forwarded-host']) || req.headers.host || '').split(',')[0].trim();
+  return /^[a-z0-9.-]+(:\d+)?$/i.test(host) ? `${isHttps(req) ? 'https' : 'http'}://${host}` : '';
+}
+const pageFor = new Map();   // origin -> compressed index.html with that address filled in
+function indexPage(req) {
+  const o = origin(req);
+  if (!pageFor.has(o)) {
+    if (pageFor.size > 20) pageFor.clear();
+    const raw = Buffer.from(files.get('/index.html').raw.toString().replaceAll('__ORIGIN__', o));
+    pageFor.set(o, { ...files.get('/index.html'), raw, br: zlib.brotliCompressSync(raw), gz: zlib.gzipSync(raw, { level: 9 }),
+      etag: '"' + crypto.createHash('sha1').update(raw).digest('base64url').slice(0, 16) + '"' });
+  }
+  return pageFor.get(o);
+}
+
 function serveStatic(req, res, pathname) {
-  const f = files.get(pathname === '/' ? '/index.html' : pathname);
+  const f = pathname === '/' || pathname === '/index.html' ? indexPage(req) : files.get(pathname);
   if (!f) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); return; }
   const headers = { 'content-type': f.type, 'cache-control': f.cache, etag: f.etag, vary: 'accept-encoding' };
   if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, headers); res.end(); return; }
